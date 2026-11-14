@@ -9,8 +9,12 @@ import { ChatUser, Friendship, ChatMessage, Song } from '../models/music.model';
 export class ChatService {
   private socket: WebSocket | null = null;
   private reconnectTimeout: any = null;
+  private heartbeat: any = null;
   private reconnectAttempts = 0;
-  private readonly maxReconnectAttempts = 10;
+  /** Messages typed while the socket was down; flushed on reconnect. */
+  private outbox: string[] = [];
+  /** Last server-side error for the composer (e.g. "You can only message friends"). */
+  lastError = signal<string | null>(null);
 
   // Reactive signals
   friends = signal<Friendship[]>([]);
@@ -45,8 +49,34 @@ export class ChatService {
         this.initChatSession();
       } else {
         this.disconnectWebSocket();
+        this.resetState();
       }
     });
+
+    if (typeof window !== 'undefined') {
+      // Reconnect immediately when the network or the tab comes back instead of waiting for backoff.
+      const wake = () => {
+        if (this.auth.isAuthenticated() && (!this.socket || this.socket.readyState > WebSocket.OPEN)) {
+          this.reconnectAttempts = 0;
+          this.connectWebSocket();
+        }
+      };
+      window.addEventListener('online', wake);
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') wake();
+      });
+    }
+  }
+
+  private resetState() {
+    this.friends.set([]);
+    this.pendingRequests.set([]);
+    this.searchResults.set([]);
+    this.availableUsers.set([]);
+    this.activeFriend.set(null);
+    this.messages.set({});
+    this.unreadCounts.set({});
+    this.outbox = [];
   }
 
   // --- SESSION INITIALIZATION ---
@@ -69,18 +99,28 @@ export class ChatService {
     try {
       const wsProto = this.api.baseUrl.startsWith('https') ? 'wss://' : 'ws://';
       const hostPart = this.api.baseUrl.replace(/^https?:\/\//, '');
-      const wsUrl = `${wsProto}${hostPart}/ws/chat?token=${token}`;
+      const wsUrl = `${wsProto}${hostPart}/ws/chat?token=${encodeURIComponent(token)}`;
 
       this.socket = new WebSocket(wsUrl);
 
       this.socket.onopen = () => {
         this.isWsConnected.set(true);
         this.reconnectAttempts = 0;
+        this.startHeartbeat();
+        const pending = this.outbox.splice(0);
+        pending.forEach(p => this.socket?.send(p));
       };
 
       this.socket.onmessage = (event) => {
         try {
           const raw = JSON.parse(event.data);
+          if (raw?.type === 'pong') return;
+          if (raw?.type === 'error') {
+            this.lastError.set(raw.detail || 'Message could not be sent');
+            setTimeout(() => this.lastError.set(null), 4000);
+            return;
+          }
+          if (!raw?.sender_id || typeof raw.content !== 'string') return;
           const msg: ChatMessage = {
             id: raw.id || Date.now(),
             sender_id: raw.sender_id,
@@ -95,9 +135,11 @@ export class ChatService {
         }
       };
 
-      this.socket.onclose = () => {
+      this.socket.onclose = (ev) => {
         this.isWsConnected.set(false);
-        this.scheduleReconnect();
+        this.stopHeartbeat();
+        // 1008 = policy violation (bad/expired token): don't hammer the server.
+        if (ev.code !== 1008) this.scheduleReconnect();
       };
 
       this.socket.onerror = (err) => {
@@ -115,20 +157,41 @@ export class ChatService {
       clearTimeout(this.reconnectTimeout);
       this.reconnectTimeout = null;
     }
+    this.stopHeartbeat();
     if (this.socket) {
-      this.socket.close();
+      const s = this.socket;
       this.socket = null;
+      s.onclose = null;
+      s.close();
     }
     this.isWsConnected.set(false);
   }
 
-  private scheduleReconnect() {
-    if (this.reconnectAttempts >= this.maxReconnectAttempts) {
-      return;
+  private startHeartbeat() {
+    this.stopHeartbeat();
+    // Cloudflare drops idle WebSockets after ~100 s; ping well inside that.
+    this.heartbeat = setInterval(() => {
+      if (this.socket?.readyState === WebSocket.OPEN) {
+        this.socket.send(JSON.stringify({ type: 'ping' }));
+      }
+    }, 30000);
+  }
+
+  private stopHeartbeat() {
+    if (this.heartbeat) {
+      clearInterval(this.heartbeat);
+      this.heartbeat = null;
     }
-    const delay = Math.min(1000 * Math.pow(1.5, this.reconnectAttempts), 15000);
+  }
+
+  private scheduleReconnect() {
+    if (this.reconnectTimeout) return;
+    // Exponential backoff with jitter, capped at 30 s; never gives up while signed in.
+    const base = Math.min(1000 * Math.pow(1.6, this.reconnectAttempts), 30000);
+    const delay = base / 2 + Math.random() * base / 2;
     this.reconnectAttempts++;
     this.reconnectTimeout = setTimeout(() => {
+      this.reconnectTimeout = null;
       if (this.auth.isAuthenticated()) {
         this.connectWebSocket();
       }
@@ -137,8 +200,15 @@ export class ChatService {
 
   private handleIncomingMessage(msg: ChatMessage) {
     const myId = this.auth.currentUser()?.id;
-    // Determine the partner (friend) id for this message
-    const partnerId = msg.sender_id === myId ? msg.receiver_id : msg.sender_id;
+    // Determine the partner (friend) id for this message. If our profile hasn't loaded yet,
+    // infer it from the friends list rather than filing the message under ourselves.
+    let partnerId: number;
+    if (myId !== undefined) {
+      partnerId = msg.sender_id === myId ? msg.receiver_id : msg.sender_id;
+    } else {
+      const friendIds = new Set(this.friends().map(f => f.friend.id));
+      partnerId = friendIds.has(msg.sender_id) ? msg.sender_id : msg.receiver_id;
+    }
 
     // Append to messages signal
     const curMap = { ...this.messages() };
@@ -171,16 +241,14 @@ export class ChatService {
       message_type: messageType
     };
 
+    const data = JSON.stringify(payload);
     if (this.socket && this.socket.readyState === WebSocket.OPEN) {
-      this.socket.send(JSON.stringify(payload));
+      this.socket.send(data);
     } else {
-      // Reconnect and send
+      // Queue it and (re)connect; the outbox flushes on open so nothing is silently dropped.
+      this.outbox.push(data);
+      this.reconnectAttempts = 0;
       this.connectWebSocket();
-      setTimeout(() => {
-        if (this.socket && this.socket.readyState === WebSocket.OPEN) {
-          this.socket.send(JSON.stringify(payload));
-        }
-      }, 500);
     }
   }
 
@@ -257,6 +325,14 @@ export class ChatService {
         callback?.();
       },
       error: (err) => console.error('Error sending friend request:', err)
+    });
+  }
+
+  declineFriendRequest(friendId: number, callback?: () => void) {
+    this.pendingRequests.set(this.pendingRequests().filter(r => r.friend.id !== friendId));
+    this.api.declineFriendRequest(friendId).subscribe({
+      next: () => callback?.(),
+      error: () => this.loadPendingRequests()
     });
   }
 

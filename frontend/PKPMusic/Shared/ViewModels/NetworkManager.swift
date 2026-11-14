@@ -22,27 +22,55 @@ class NetworkManager: ObservableObject {
         guard let url = URL(string: urlString) else { return nil }
         var request = URLRequest(url: url)
         request.httpMethod = method
-        if let token = AuthManager.shared.token {
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        }
+        AuthManager.shared.authorize(&request)
         return request
+    }
+    
+    /// Latest query per search kind; responses for older queries are dropped so fast
+    /// typing can't leave stale results on screen.
+    private var latestSearchQuery: [String: String] = [:]
+    
+    /// Clears everything that belongs to the logged-in user (called on logout).
+    func clearUserData() {
+        songs = []
+        historySongs = []
+        favorites = []
+        playlists = []
+        dashboardSections = []
+        dashboardError = nil
+        searchResults = []
+        searchAlbumResults = []
+        searchArtistResults = []
     }
     
     func fetchDashboard() {
         guard let request = createRequest(for: "\(baseURL)/dashboard/") else { return }
+        DispatchQueue.main.async { self.dashboardError = nil }
         URLSession.shared.dataTask(with: request) { data, response, error in
+            if AuthManager.shared.handleUnauthorized(response) { return }
+            // Without setting dashboardError the Home screen showed its spinner forever when offline.
+            var failure: String?
+            var sections: [DashboardSection]?
             if let error = error {
                 print("Network error fetching dashboard: \(error.localizedDescription)")
-                return
-            }
-            if let data = data {
+                failure = "Couldn't load your music.\n\(error.localizedDescription)"
+            } else if let status = (response as? HTTPURLResponse)?.statusCode, !(200..<300).contains(status) {
+                failure = "Couldn't load your music (server error \(status))."
+            } else if let data = data {
                 do {
-                    let decodedSections = try JSONDecoder().decode([DashboardSection].self, from: data)
-                    DispatchQueue.main.async {
-                        self.dashboardSections = decodedSections
-                    }
+                    sections = try JSONDecoder().decode([DashboardSection].self, from: data)
                 } catch {
                     print("Error decoding dashboard: \(error)")
+                    failure = "Couldn't read the server response."
+                }
+            }
+            DispatchQueue.main.async {
+                if let sections = sections {
+                    self.dashboardSections = sections
+                    self.dashboardError = sections.isEmpty ? "Nothing here yet — play a few songs and pull to refresh." : nil
+                } else if self.dashboardSections.isEmpty {
+                    // Keep showing stale content if we already have some.
+                    self.dashboardError = failure ?? "Couldn't load your music."
                 }
             }
         }.resume()
@@ -53,6 +81,7 @@ class NetworkManager: ObservableObject {
         DispatchQueue.main.async { self.isHistoryLoading = true }
         URLSession.shared.dataTask(with: request) { data, response, error in
             DispatchQueue.main.async { self.isHistoryLoading = false }
+            if AuthManager.shared.handleUnauthorized(response) { return }
             if let data = data {
                 do {
                     struct HistoryItem: Codable {
@@ -79,6 +108,7 @@ class NetworkManager: ObservableObject {
     func fetchFavorites() {
         guard let request = createRequest(for: "\(baseURL)/favorites/") else { return }
         URLSession.shared.dataTask(with: request) { data, response, error in
+            if AuthManager.shared.handleUnauthorized(response) { return }
             if let error = error {
                 print("Network error fetching favorites: \(error.localizedDescription)")
                 return
@@ -103,6 +133,7 @@ class NetworkManager: ObservableObject {
     func fetchPlaylists() {
         guard let request = createRequest(for: "\(baseURL)/playlists/") else { return }
         URLSession.shared.dataTask(with: request) { data, response, error in
+            if AuthManager.shared.handleUnauthorized(response) { return }
             if let data = data {
                 do {
                     let decodedPlaylists = try JSONDecoder().decode([Playlist].self, from: data)
@@ -184,7 +215,7 @@ class NetworkManager: ObservableObject {
         guard let escapedQuery = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
               let request = createRequest(for: "\(baseURL)/search/yt?query=\(escapedQuery)") else { return }
               
-        DispatchQueue.main.async { self.isLoading = true }
+        DispatchQueue.main.async { self.isLoading = true; self.latestSearchQuery["songs"] = query }
         
         URLSession.shared.dataTask(with: request) { data, response, error in
             DispatchQueue.main.async { self.isLoading = false }
@@ -192,6 +223,7 @@ class NetworkManager: ObservableObject {
                 do {
                     let results = try JSONDecoder().decode([Song].self, from: data)
                     DispatchQueue.main.async {
+                        guard self.latestSearchQuery["songs"] == query else { return }
                         self.searchResults = results
                     }
                 } catch {
@@ -205,7 +237,7 @@ class NetworkManager: ObservableObject {
         guard let escapedQuery = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
               let request = createRequest(for: "\(baseURL)/search/yt/albums?query=\(escapedQuery)") else { return }
               
-        DispatchQueue.main.async { self.isLoading = true }
+        DispatchQueue.main.async { self.isLoading = true; self.latestSearchQuery["albums"] = query }
         
         URLSession.shared.dataTask(with: request) { data, response, error in
             DispatchQueue.main.async { self.isLoading = false }
@@ -213,6 +245,7 @@ class NetworkManager: ObservableObject {
                 do {
                     let results = try JSONDecoder().decode([AlbumSearchResult].self, from: data)
                     DispatchQueue.main.async {
+                        guard self.latestSearchQuery["albums"] == query else { return }
                         self.searchAlbumResults = results
                     }
                 } catch {
@@ -226,7 +259,7 @@ class NetworkManager: ObservableObject {
         guard let escapedQuery = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
               let request = createRequest(for: "\(baseURL)/search/yt/artists?query=\(escapedQuery)") else { return }
               
-        DispatchQueue.main.async { self.isLoading = true }
+        DispatchQueue.main.async { self.isLoading = true; self.latestSearchQuery["artists"] = query }
         
         URLSession.shared.dataTask(with: request) { data, response, error in
             DispatchQueue.main.async { self.isLoading = false }
@@ -234,6 +267,7 @@ class NetworkManager: ObservableObject {
                 do {
                     let results = try JSONDecoder().decode([ArtistSearchResult].self, from: data)
                     DispatchQueue.main.async {
+                        guard self.latestSearchQuery["artists"] == query else { return }
                         self.searchArtistResults = results
                     }
                 } catch {
@@ -294,10 +328,12 @@ class NetworkManager: ObservableObject {
         return URL(string: "\(baseURL)/stream/yt/\(songId)?video=\(video)&quality=\(quality)")
     }
     
+    /// Asks the backend to resolve and cache the stream URL for an upcoming track
+    /// (`GET /stream/yt/{id}/prefetch`) so the next track starts faster.
     func prefetchStream(videoId: String) {
-        guard let url = getStreamURL(for: videoId) else { return }
+        guard let url = URL(string: "\(baseURL)/stream/yt/\(videoId)/prefetch") else { return }
         var request = URLRequest(url: url)
-        request.httpMethod = "HEAD" // Trigger cache population on backend without downloading
+        request.timeoutInterval = 20
         
         let task = URLSession.shared.dataTask(with: request)
         task.priority = URLSessionTask.lowPriority
@@ -337,6 +373,8 @@ class NetworkManager: ObservableObject {
                     print("Error decoding artist: \(error)")
                     DispatchQueue.main.async { completion(nil) }
                 }
+            } else {
+                DispatchQueue.main.async { completion(nil) }
             }
         }.resume()
     }
@@ -352,6 +390,8 @@ class NetworkManager: ObservableObject {
                     print("Error decoding album: \(error)")
                     DispatchQueue.main.async { completion(nil) }
                 }
+            } else {
+                DispatchQueue.main.async { completion(nil) }
             }
         }.resume()
     }
@@ -388,7 +428,10 @@ class NetworkManager: ObservableObject {
     }
     
     func uploadCSV(fileURL: URL, completion: @escaping (Bool) -> Void) {
-        guard var request = createRequest(for: "\(baseURL)/playlists/import/csv", method: "POST") else { return }
+        guard var request = createRequest(for: "\(baseURL)/playlists/import/csv", method: "POST") else {
+            completion(false)
+            return
+        }
         
         let boundary = UUID().uuidString
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
@@ -408,14 +451,18 @@ class NetworkManager: ObservableObject {
         request.httpBody = body
         
         URLSession.shared.dataTask(with: request) { data, response, error in
+            let ok = error == nil && ((response as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) } ?? false)
             DispatchQueue.main.async {
-                completion(error == nil)
+                completion(ok)
             }
         }.resume()
     }
     
     func fetchUpNext(videoId: String, completion: @escaping ([Song]) -> Void) {
-        guard let request = createRequest(for: "\(baseURL)/upnext/\(videoId)") else { return }
+        guard let request = createRequest(for: "\(baseURL)/upnext/\(videoId)") else {
+            DispatchQueue.main.async { completion([]) }
+            return
+        }
         URLSession.shared.dataTask(with: request) { data, response, error in
             if let data = data {
                 do {
@@ -521,38 +568,41 @@ struct MLJobRun: Codable, Identifiable {
 
 // MARK: - ML Analytics API Methods
 extension NetworkManager {
-    func fetchMLMetrics(completion: @escaping ([MLJobRun]) -> Void) {
-        guard let url = URL(string: "\(baseURL)/admin/jobs/ml/metrics") else { return }
-        
-        var request = URLRequest(url: url)
-        request.httpMethod = "GET"
-        if let token = UserDefaults.standard.string(forKey: "authToken") {
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+    /// Completion: runs, and whether the server refused access (401/403 — admin only).
+    func fetchMLMetrics(completion: @escaping ([MLJobRun], Bool) -> Void) {
+        guard let url = URL(string: "\(baseURL)/admin/jobs/ml/metrics") else {
+            completion([], false)
+            return
         }
+        let request = AuthManager.shared.authorizedRequest(url: url, timeout: 15)
         
         URLSession.shared.dataTask(with: request) { data, response, error in
+            if let status = (response as? HTTPURLResponse)?.statusCode, status == 401 || status == 403 {
+                AuthManager.shared.handleUnauthorized(response)
+                DispatchQueue.main.async { completion([], true) }
+                return
+            }
             if let data = data {
                 if let runs = try? JSONDecoder().decode([MLJobRun].self, from: data) {
-                    DispatchQueue.main.async { completion(runs) }
+                    DispatchQueue.main.async { completion(runs, false) }
                 } else {
-                    DispatchQueue.main.async { completion([]) }
+                    DispatchQueue.main.async { completion([], false) }
                 }
             } else {
-                DispatchQueue.main.async { completion([]) }
+                DispatchQueue.main.async { completion([], false) }
             }
         }.resume()
     }
     
     func triggerMLJob(completion: @escaping (Bool) -> Void) {
-        guard let url = URL(string: "\(baseURL)/admin/jobs/ml/trigger") else { return }
-        
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        if let token = UserDefaults.standard.string(forKey: "authToken") {
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        guard let url = URL(string: "\(baseURL)/admin/jobs/ml/trigger") else {
+            completion(false)
+            return
         }
+        let request = AuthManager.shared.authorizedRequest(url: url, method: "POST", timeout: 30)
         
         URLSession.shared.dataTask(with: request) { data, response, error in
+            AuthManager.shared.handleUnauthorized(response)
             DispatchQueue.main.async {
                 if let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 {
                     completion(true)

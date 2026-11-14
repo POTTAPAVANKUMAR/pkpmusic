@@ -213,7 +213,7 @@
           <span class="nav-badge" *ngIf="chat.totalUnread() > 0">{{ chat.totalUnread() }}</span>
         </button>
 
-        <button class="nav-btn" [class.active]="selectedTab() === 'ai' && !isSearching()" (click)="setTab('ai')">
+        <button class="nav-btn" *ngIf="auth.isAdmin()" [class.active]="selectedTab() === 'ai' && !isSearching()" (click)="setTab('ai')">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"></path><circle cx="12" cy="12" r="4"></circle></svg>
           <span>AI Analytics</span>
         </button>
@@ -232,7 +232,7 @@
           <span class="pl-bullet red">●</span>
           <span>Liked Songs</span>
         </div>
-        <div class="playlist-nav-item" *ngFor="let pl of storage.customPlaylists()" (click)="playPlaylist(pl)">
+        <div class="playlist-nav-item" *ngFor="let pl of storage.customPlaylists(); trackBy: trackById" [class.active]="selectedPlaylistId() === pl.id" (click)="openPlaylist(pl)">
           <span class="pl-bullet">●</span>
           <span class="truncate">{{ pl.name }}</span>
           <button class="sidebar-pl-del-btn" (click)="deletePlaylist(pl, $event)" title="Delete playlist">
@@ -241,7 +241,8 @@
         </div>
       </div>
 
-      <!-- Server & Tools -->
+      <!-- Server & Tools (admins only) -->
+      <ng-container *ngIf="auth.isAdmin()">
       <div class="sidebar-section-header">
         <span>INFRASTRUCTURE</span>
       </div>
@@ -262,14 +263,15 @@
           <span>Database</span>
         </a>
       </div>
+      </ng-container>
     </nav>
 
     <!-- User Profile Footer -->
     <div class="sidebar-user-card">
-      <img [src]="auth.currentUser()?.profile_picture_url || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=120&auto=format&fit=crop&q=80'" alt="Avatar" class="avatar-img" />
+      <img (error)="onImgError($event)" loading="lazy" decoding="async" [src]="auth.currentUser()?.profile_picture_url || avatarPlaceholder" alt="Avatar" class="avatar-img" />
       <div class="user-meta">
         <span class="meta-name">{{ getUserDisplayName() }}</span>
-        <span class="meta-badge">Pro Streamer</span>
+        <span class="meta-badge">{{ auth.isAdmin() ? 'Admin' : 'Listener' }}</span>
       </div>
       <button class="btn-sidebar-logout" (click)="handleLogout()" title="Sign Out">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><polyline points="16 17 21 12 16 7"></polyline><line x1="21" y1="12" x2="9" y2="12"></line></svg>
@@ -321,14 +323,14 @@
 
         <!-- User Profile Avatar Chip & Dropdown -->
         <div class="topbar-user-profile" (click)="toggleProfileMenu($event)" title="Account & Settings">
-          <img [src]="auth.currentUser()?.profile_picture_url || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=120&auto=format&fit=crop&q=80'" alt="Avatar" class="topbar-avatar" />
+          <img (error)="onImgError($event)" loading="lazy" decoding="async" [src]="auth.currentUser()?.profile_picture_url || avatarPlaceholder" alt="Avatar" class="topbar-avatar" />
           <span class="topbar-username">{{ getUserDisplayName() }}</span>
           <svg class="chevron-icon" [class.open]="showProfileMenu()" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"></polyline></svg>
 
           <!-- Profile Dropdown Menu -->
           <div class="user-dropdown-menu" *ngIf="showProfileMenu()" (click)="$event.stopPropagation()">
             <div class="dropdown-header">
-              <img [src]="auth.currentUser()?.profile_picture_url || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=120&auto=format&fit=crop&q=80'" alt="Avatar" class="dropdown-avatar" />
+              <img (error)="onImgError($event)" loading="lazy" decoding="async" [src]="auth.currentUser()?.profile_picture_url || avatarPlaceholder" alt="Avatar" class="dropdown-avatar" />
               <div class="dropdown-user-details">
                 <span class="dropdown-name">{{ getUserDisplayName() }}</span>
                 <span class="dropdown-email">{{ auth.currentUser()?.email || 'Authenticated User' }}</span>
@@ -365,7 +367,7 @@
     </header>
 
     <!-- CATEGORY PILLS BAR -->
-    <div class="filter-pills-bar" *ngIf="selectedTab() === 'home' && !isSearching() && !selectedArtist() && !selectedAlbum() && !selectedMoodTitle()">
+    <div class="filter-pills-bar" *ngIf="selectedTab() === 'home' && showRootPage()">
       <button class="filter-pill" *ngFor="let cat of categories" (click)="performSearch(cat.query)">
         <span>{{ cat.name }}</span>
       </button>
@@ -375,8 +377,7 @@
     <div class="page-content" *ngIf="isSearching()">
       <div class="content-header-row">
         <div>
-          <h2 class="content-title">Search Results for "{{ searchQuery() }}"</h2>
-          <p class="content-sub">Songs, albums, and artist discographies</p>
+          <h2 class="content-title">Results for "{{ searchQuery() }}"</h2>
         </div>
 
         <div class="tabs-segmented">
@@ -386,50 +387,27 @@
         </div>
       </div>
 
-      <!-- Songs Table View -->
-      <div class="track-table" *ngIf="searchType() === 'songs'">
-        <div class="table-header-row">
-          <span class="col-num">#</span>
-          <span class="col-main">TITLE</span>
-          <span class="col-album">ALBUM</span>
-          <span class="col-time">TIME</span>
-          <span class="col-actions"></span>
-        </div>
+      <div class="track-table" *ngIf="searchLoading()">
+        <div class="skeleton-row" *ngFor="let _ of skeletonRows"><div class="skeleton sk-thumb"></div><div class="sk-lines"><div class="skeleton skeleton-line"></div><div class="skeleton skeleton-line short"></div></div></div>
+      </div>
 
-        <div class="table-body-row" 
-             *ngFor="let song of searchResults(); let idx = index"
-             [class.active]="player.currentSong()?.id === song.id"
-             (click)="playSongNow(song, searchResults())">
-          <span class="col-num">
-            <span class="num-text">{{ idx + 1 }}</span>
-            <span class="play-icon-hover">▶</span>
-          </span>
-          <div class="col-main">
-            <img [src]="song.cover_art_url || 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=120&auto=format&fit=crop&q=80'" class="table-thumb" />
-            <div class="table-titles">
-              <span class="title-primary">{{ song.title }}</span>
-              <span class="title-secondary">{{ song.artist }}</span>
-            </div>
-          </div>
-          <span class="col-album">{{ song.album || 'Single' }}</span>
-          <span class="col-time">{{ formatTime((song.duration_ms || 0) / 1000) }}</span>
-          <div class="col-actions" (click)="$event.stopPropagation()">
-            <button class="btn-row-action" (click)="toggleLike(song)" title="Save to Favorites">
-              <span [style.color]="storage.isSongLiked(song.id) ? 'var(--accent-red)' : 'var(--text-muted)'">
-                {{ storage.isSongLiked(song.id) ? '♥' : '♡' }}
-              </span>
-            </button>
-            <button class="btn-row-action" (click)="openAddToPlaylist(song)" title="Add to Playlist">+</button>
-            <button class="btn-row-action" (click)="downloadSong(song)" title="Download to Device">↓</button>
-          </div>
-        </div>
+      <!-- Songs Table View -->
+      <div class="track-table" *ngIf="searchType() === 'songs' && !searchLoading()">
+        <ng-container *ngTemplateOutlet="trackHeader"></ng-container>
+        <ng-container *ngFor="let song of searchResults(); let idx = index; trackBy: trackBySong">
+          <ng-container *ngTemplateOutlet="trackRow; context: { $implicit: song, idx: idx, list: searchResults() }"></ng-container>
+        </ng-container>
+      </div>
+
+      <div class="empty-state-clean" *ngIf="!searchLoading() && ((searchType() === 'songs' && searchResults().length === 0) || (searchType() === 'albums' && searchAlbumResults().length === 0) || (searchType() === 'artists' && searchArtistResults().length === 0))">
+        <p>No results for "{{ searchQuery() }}". Try a different spelling or another tab.</p>
       </div>
 
       <!-- Albums Grid View -->
-      <div class="grid-cards-container" *ngIf="searchType() === 'albums'">
+      <div class="grid-cards-container" *ngIf="searchType() === 'albums' && !searchLoading()">
         <div class="media-card" *ngFor="let alb of searchAlbumResults()" (click)="openAlbum(alb.id)">
           <div class="card-cover-box">
-            <img [src]="alb.cover_art_url || 'https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=300&auto=format&fit=crop&q=80'" class="card-cover-img" />
+            <img (error)="onImgError($event)" loading="lazy" decoding="async" [src]="alb.cover_art_url || artPlaceholder" class="card-cover-img" />
             <button class="card-floating-play">▶</button>
           </div>
           <div class="card-info">
@@ -440,10 +418,10 @@
       </div>
 
       <!-- Artists Grid View -->
-      <div class="grid-cards-container" *ngIf="searchType() === 'artists'">
+      <div class="grid-cards-container" *ngIf="searchType() === 'artists' && !searchLoading()">
         <div class="media-card artist" *ngFor="let art of searchArtistResults()" (click)="openArtist(art.id)">
           <div class="card-cover-box circle">
-            <img [src]="art.cover_art_url || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=300&auto=format&fit=crop&q=80'" class="card-cover-img" />
+            <img (error)="onImgError($event)" loading="lazy" decoding="async" [src]="art.cover_art_url || artPlaceholder" class="card-cover-img" />
           </div>
           <div class="card-info center">
             <span class="card-title">{{ art.artist }}</span>
@@ -454,236 +432,190 @@
     </div>
 
     <!-- ==================== TAB 0: HOME DASHBOARD ==================== -->
-    <div class="page-content" *ngIf="selectedTab() === 'home' && !isSearching() && !selectedArtist() && !selectedAlbum() && !selectedMoodTitle()">
-      
-      <!-- Welcome Hero Banner -->
-      <div class="hero-welcome-card" *ngIf="!dashboardLoading()">
-        <div class="hero-text-side">
-          <span class="hero-greeting">{{ getUserGreeting() }}, {{ getUserDisplayName() }}</span>
-          <h1 class="hero-headline">Ready for your daily music flow?</h1>
-          <p class="hero-subline">Explore personalized recommendations and curated tracks synced across your devices.</p>
-          <div class="hero-button-group" *ngIf="storage.likedSongs().length > 0">
-            <button class="btn-hero-play" (click)="playAllSongs(storage.likedSongs())">
-              <span>▶ Play Favorites</span>
+    <div class="page-content" *ngIf="selectedTab() === 'home' && showRootPage()">
+
+      <section class="home-hero">
+        <div class="home-hero-top">
+          <div class="home-hero-text">
+            <span class="hero-greeting">{{ getUserGreeting() }}</span>
+            <h1 class="hero-headline">{{ getUserDisplayName() }}</h1>
+          </div>
+          <div class="hero-actions">
+            <button class="btn-hero-play" *ngIf="storage.likedSongs().length > 0" (click)="playAllSongs(storage.likedSongs())">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.14v13.72a1 1 0 0 0 1.52.85l10.6-6.86a1 1 0 0 0 0-1.7L9.52 4.29A1 1 0 0 0 8 5.14z"/></svg><span>Play Liked</span>
+            </button>
+            <button class="btn-hero-ghost" *ngIf="storage.likedSongs().length > 1" (click)="shufflePlay(storage.likedSongs())">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 3h5v5"></path><path d="M4 20L21 3"></path><path d="M21 16v5h-5"></path><path d="M15 15l6 6"></path><path d="M4 4l5 5"></path></svg><span>Shuffle</span>
+            </button>
+            <button class="btn-icon-ghost" (click)="loadDashboard(true)" title="Refresh your feed" aria-label="Refresh">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg>
             </button>
           </div>
         </div>
+
+        <div class="quick-picks" *ngIf="quickPicks().length > 0">
+          <button class="quick-pick" *ngFor="let s of quickPicks(); trackBy: trackBySong"
+                  [class.playing]="player.currentSong()?.id === s.id"
+                  (click)="playSongNow(s, storage.recentUnique())">
+            <img [src]="s.cover_art_url || artPlaceholder" loading="lazy" decoding="async" (error)="onImgError($event)" alt="" />
+            <span class="qp-title">{{ s.title }}</span>
+            <span class="eq-bars" *ngIf="player.currentSong()?.id === s.id" [class.paused]="!player.isPlaying()"><i></i><i></i><i></i></span>
+          </button>
+        </div>
+      </section>
+
+      <div class="sections-stack" *ngIf="dashboardLoading()">
+        <ng-container *ngTemplateOutlet="shelfSkeleton"></ng-container>
+        <ng-container *ngTemplateOutlet="shelfSkeleton"></ng-container>
+        <ng-container *ngTemplateOutlet="shelfSkeleton"></ng-container>
       </div>
 
-      <div *ngIf="dashboardLoading()" class="loading-state-clean">
-        <div class="spinner-modern"></div>
-        <p>Loading your personal music feed...</p>
+      <div class="error-state" *ngIf="dashboardError() && !dashboardLoading()">
+        <div class="error-icon">📡</div>
+        <p>{{ dashboardError() }}</p>
+        <button class="btn-hero-play" (click)="loadDashboard(true)">Try again</button>
       </div>
 
-      <!-- Dashboard Sections -->
       <div class="sections-stack" *ngIf="!dashboardLoading()">
-        <section class="feed-section" *ngFor="let sec of dashboardSections()">
-          <div class="feed-section-header">
-            <h2 class="feed-section-title">{{ sec.title }}</h2>
-          </div>
-
-          <div class="grid-cards-container">
-            <div class="media-card" *ngFor="let item of sec.items" (click)="handleDashboardItemClick(item)">
-              <div class="card-cover-box" [class.circle]="item.type === 'artist'">
-                <img [src]="item.image_url || 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=300&auto=format&fit=crop&q=80'" class="card-cover-img" />
-                <button class="card-floating-play" *ngIf="item.type === 'song' || item.type === 'playlist'">▶</button>
-              </div>
-              <div class="card-info" [class.center]="item.type === 'artist'">
-                <span class="card-title">{{ item.title }}</span>
-                <span class="card-sub" *ngIf="item.subtitle">{{ item.subtitle }}</span>
-              </div>
-            </div>
-          </div>
-        </section>
+        <ng-container *ngFor="let sec of dashboardSections(); trackBy: trackBySection">
+          <ng-container *ngTemplateOutlet="shelfTpl; context: { $implicit: sec }"></ng-container>
+        </ng-container>
       </div>
     </div>
 
     <!-- ==================== TAB 1: EXPLORE ==================== -->
-    <div class="page-content" *ngIf="selectedTab() === 'explore' && !isSearching() && !selectedArtist() && !selectedAlbum() && !selectedMoodTitle()">
+    <div class="page-content" *ngIf="selectedTab() === 'explore' && showRootPage()">
       <div class="content-header-row">
         <div>
-          <h1 class="content-title">Explore & Discover</h1>
-          <p class="content-sub">Trending community hits, moods, and global charts</p>
+          <h1 class="content-title">Explore</h1>
+          <p class="content-sub">New releases, charts and community playlists</p>
         </div>
       </div>
 
-      <!-- Clean Mood & Genre Grid -->
       <div class="mood-cards-deck">
-        <div class="mood-badge-card" *ngFor="let mood of moodGenres" (click)="performSearch(mood.query)">
+        <button class="mood-badge-card" *ngFor="let mood of moodGenres" (click)="performSearch(mood.query)" [style.background]="moodGradient(mood.title)">
           <span class="mood-emoji">{{ mood.icon }}</span>
           <span class="mood-label">{{ mood.title }}</span>
-        </div>
+        </button>
       </div>
 
-      <div *ngIf="exploreLoading()" class="loading-state-clean" style="margin-top: 3rem;">
-        <div class="spinner-modern"></div>
-        <p>Loading trending charts...</p>
+      <div class="sections-stack" *ngIf="exploreLoading()" style="margin-top: 2rem;">
+        <ng-container *ngTemplateOutlet="shelfSkeleton"></ng-container>
+        <ng-container *ngTemplateOutlet="shelfSkeleton"></ng-container>
       </div>
 
       <div class="sections-stack" *ngIf="!exploreLoading()" style="margin-top: 2rem;">
-        <section class="feed-section" *ngFor="let sec of exploreSections()">
-          <div class="feed-section-header">
-            <h2 class="feed-section-title">{{ sec.title }}</h2>
-          </div>
-
-          <div class="grid-cards-container">
-            <div class="media-card" *ngFor="let item of sec.items" (click)="handleDashboardItemClick(item)">
-              <div class="card-cover-box" [class.circle]="item.type === 'artist'">
-                <img [src]="item.image_url || 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=300&auto=format&fit=crop&q=80'" class="card-cover-img" />
-                <button class="card-floating-play" *ngIf="item.type === 'song' || item.type === 'playlist'">▶</button>
-              </div>
-              <div class="card-info" [class.center]="item.type === 'artist'">
-                <span class="card-title">{{ item.title }}</span>
-                <span class="card-sub" *ngIf="item.subtitle">{{ item.subtitle }}</span>
-              </div>
-            </div>
-          </div>
-        </section>
+        <ng-container *ngFor="let sec of exploreSections(); trackBy: trackBySection">
+          <ng-container *ngTemplateOutlet="shelfTpl; context: { $implicit: sec }"></ng-container>
+        </ng-container>
+        <div class="error-state" *ngIf="exploreSections().length === 0">
+          <p>Explore is unavailable right now.</p>
+          <button class="btn-hero-ghost" (click)="loadExplore()">Try again</button>
+        </div>
       </div>
     </div>
 
     <!-- ==================== TAB 2: LIBRARY ==================== -->
-    <div class="page-content" *ngIf="selectedTab() === 'library' && !isSearching() && !selectedArtist() && !selectedAlbum() && !selectedMoodTitle()">
-      
-      <!-- Liked Songs Hero Banner -->
-      <div class="library-hero-banner" (click)="playAllSongs(storage.likedSongs())">
+    <div class="page-content" *ngIf="selectedTab() === 'library' && showRootPage()">
+
+      <div class="library-hero-banner">
         <div class="lib-hero-heart">♥</div>
         <div class="lib-hero-meta">
           <span class="lib-tag">PLAYLIST</span>
           <h1 class="lib-hero-title">Liked Songs</h1>
-          <p class="lib-hero-count">{{ storage.likedSongs().length }} songs saved</p>
+          <p class="lib-hero-count">{{ storage.likedSongs().length }} {{ storage.likedSongs().length === 1 ? 'song' : 'songs' }}</p>
         </div>
-        <button class="btn-lib-play" *ngIf="storage.likedSongs().length > 0">▶</button>
+        <div class="hero-actions" *ngIf="storage.likedSongs().length > 0">
+          <button class="btn-hero-play" (click)="playAllSongs(storage.likedSongs())"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.14v13.72a1 1 0 0 0 1.52.85l10.6-6.86a1 1 0 0 0 0-1.7L9.52 4.29A1 1 0 0 0 8 5.14z"/></svg><span>Play</span></button>
+          <button class="btn-hero-ghost" (click)="shufflePlay(storage.likedSongs())"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 3h5v5"></path><path d="M4 20L21 3"></path><path d="M21 16v5h-5"></path><path d="M15 15l6 6"></path><path d="M4 4l5 5"></path></svg><span>Shuffle</span></button>
+        </div>
       </div>
 
-      <!-- Custom Playlists Section -->
       <div class="content-header-row" style="margin-top: 2.5rem;">
-        <div>
-          <h2 class="content-title">Your Playlists ({{ storage.customPlaylists().length }})</h2>
-        </div>
+        <h2 class="content-title">Your Playlists</h2>
         <button class="btn-topbar-pill" (click)="showNewPlaylistModal.set(true)">
-          <span>+ Create Playlist</span>
+          <span>+ New Playlist</span>
         </button>
       </div>
 
       <div class="grid-cards-container" *ngIf="storage.customPlaylists().length > 0">
-        <div class="playlist-box-card" *ngFor="let pl of storage.customPlaylists()" (click)="playPlaylist(pl)">
-          <div class="pl-box-top-row">
-            <div class="pl-box-icon">
-              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg>
-            </div>
-            <button class="pl-delete-btn" (click)="deletePlaylist(pl, $event)" title="Delete playlist">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
-            </button>
+        <div class="media-card" *ngFor="let pl of storage.customPlaylists(); trackBy: trackById" (click)="openPlaylist(pl)">
+          <div class="card-cover-box playlist-mosaic">
+            <ng-container *ngIf="playlistCovers(pl).length >= 4; else singleCover">
+              <img *ngFor="let c of playlistCovers(pl).slice(0, 4)" [src]="c" loading="lazy" decoding="async" (error)="onImgError($event)" alt="" />
+            </ng-container>
+            <ng-template #singleCover>
+              <img [src]="playlistCovers(pl)[0] || artPlaceholder" class="card-cover-img" loading="lazy" (error)="onImgError($event)" alt="" />
+            </ng-template>
+            <button class="card-floating-play" *ngIf="pl.items?.length" (click)="$event.stopPropagation(); playPlaylist(pl)" aria-label="Play playlist"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.14v13.72a1 1 0 0 0 1.52.85l10.6-6.86a1 1 0 0 0 0-1.7L9.52 4.29A1 1 0 0 0 8 5.14z"/></svg></button>
           </div>
-          <span class="pl-box-name">{{ pl.name }}</span>
-          <span class="pl-box-tracks">{{ pl.items?.length || 0 }} tracks</span>
+          <div class="card-info">
+            <span class="card-title">{{ pl.name }}</span>
+            <span class="card-sub">{{ pl.items?.length || 0 }} {{ (pl.items?.length || 0) === 1 ? 'track' : 'tracks' }}</span>
+          </div>
         </div>
       </div>
 
-      <!-- Liked Songs Track Table -->
+      <div class="empty-state-clean" *ngIf="storage.customPlaylists().length === 0">
+        <p>No playlists yet. Create one and add songs with the <strong>+</strong> button on any track.</p>
+      </div>
+
       <div class="content-header-row" style="margin-top: 2.5rem;">
         <h2 class="content-title">Liked Songs</h2>
       </div>
 
       <div class="track-table" *ngIf="storage.likedSongs().length > 0">
-        <div class="table-header-row">
-          <span class="col-num">#</span>
-          <span class="col-main">TITLE</span>
-          <span class="col-album">ALBUM</span>
-          <span class="col-time">TIME</span>
-          <span class="col-actions"></span>
-        </div>
-
-        <div class="table-body-row" 
-             *ngFor="let song of storage.likedSongs(); let idx = index"
-             [class.active]="player.currentSong()?.id === song.id"
-             (click)="playSongNow(song, storage.likedSongs())">
-          <span class="col-num">
-            <span class="num-text">{{ idx + 1 }}</span>
-            <span class="play-icon-hover">▶</span>
-          </span>
-          <div class="col-main">
-            <img [src]="song.cover_art_url || 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=120&auto=format&fit=crop&q=80'" class="table-thumb" />
-            <div class="table-titles">
-              <span class="title-primary">{{ song.title }}</span>
-              <span class="title-secondary">{{ song.artist }}</span>
-            </div>
-          </div>
-          <span class="col-album">{{ song.album || 'Single' }}</span>
-          <span class="col-time">{{ formatTime((song.duration_ms || 0) / 1000) }}</span>
-          <div class="col-actions" (click)="$event.stopPropagation()">
-            <button class="btn-row-action" (click)="toggleLike(song)" title="Remove from Favorites">
-              <span style="color: var(--accent-red)">♥</span>
-            </button>
-            <button class="btn-row-action" (click)="openAddToPlaylist(song)" title="Add to Playlist">+</button>
-            <button class="btn-row-action" (click)="downloadSong(song)" title="Download to Device">↓</button>
-          </div>
-        </div>
+        <ng-container *ngTemplateOutlet="trackHeader"></ng-container>
+        <ng-container *ngFor="let song of storage.likedSongs(); let idx = index; trackBy: trackBySong">
+          <ng-container *ngTemplateOutlet="trackRow; context: { $implicit: song, idx: idx, list: storage.likedSongs() }"></ng-container>
+        </ng-container>
       </div>
 
       <div class="empty-state-clean" *ngIf="storage.likedSongs().length === 0">
-        <p>No liked songs yet. Tap the heart icon on any song to save it here.</p>
+        <p>No liked songs yet. Tap the ♡ on any song to save it here.</p>
       </div>
+
+      <ng-container *ngIf="storage.downloads().length > 0">
+        <div class="content-header-row" style="margin-top: 2.5rem;">
+          <div>
+            <h2 class="content-title">Downloaded</h2>
+            <p class="content-sub">Plays without a connection</p>
+          </div>
+        </div>
+        <div class="track-table">
+          <ng-container *ngFor="let song of storage.downloads(); let idx = index; trackBy: trackBySong">
+            <ng-container *ngTemplateOutlet="trackRow; context: { $implicit: song, idx: idx, list: storage.downloads(), downloaded: true }"></ng-container>
+          </ng-container>
+        </div>
+      </ng-container>
     </div>
 
     <!-- ==================== TAB 3: HISTORY ==================== -->
-    <div class="page-content" *ngIf="selectedTab() === 'history' && !isSearching() && !selectedArtist() && !selectedAlbum() && !selectedMoodTitle()">
+    <div class="page-content" *ngIf="selectedTab() === 'history' && showRootPage()">
       <div class="content-header-row">
         <div>
-          <h1 class="content-title">Listening History</h1>
-          <p class="content-sub">Recently played songs across your devices</p>
+          <h1 class="content-title">Recently Played</h1>
+          <p class="content-sub">Your listening across all your devices</p>
         </div>
-        <button class="btn-topbar-pill" *ngIf="storage.history().length > 0" (click)="playAllSongs(storage.history())">
-          <span>▶ Replay All</span>
+        <button class="btn-topbar-pill" *ngIf="storage.recentUnique().length > 0" (click)="playAllSongs(storage.recentUnique())">
+          <span>▶ Play All</span>
         </button>
       </div>
 
-      <div class="track-table" *ngIf="storage.history().length > 0">
-        <div class="table-header-row">
-          <span class="col-num">#</span>
-          <span class="col-main">TITLE</span>
-          <span class="col-album">ALBUM</span>
-          <span class="col-time">TIME</span>
-          <span class="col-actions"></span>
-        </div>
-
-        <div class="table-body-row" 
-             *ngFor="let song of storage.history(); let idx = index"
-             [class.active]="player.currentSong()?.id === song.id"
-             (click)="playSongNow(song, storage.history())">
-          <span class="col-num">
-            <span class="num-text">{{ idx + 1 }}</span>
-            <span class="play-icon-hover">▶</span>
-          </span>
-          <div class="col-main">
-            <img [src]="song.cover_art_url || 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=120&auto=format&fit=crop&q=80'" class="table-thumb" />
-            <div class="table-titles">
-              <span class="title-primary">{{ song.title }}</span>
-              <span class="title-secondary">{{ song.artist }}</span>
-            </div>
-          </div>
-          <span class="col-album">{{ song.album || 'Single' }}</span>
-          <span class="col-time">{{ formatTime((song.duration_ms || 0) / 1000) }}</span>
-          <div class="col-actions" (click)="$event.stopPropagation()">
-            <button class="btn-row-action" (click)="toggleLike(song)">
-              <span [style.color]="storage.isSongLiked(song.id) ? 'var(--accent-red)' : 'var(--text-muted)'">
-                {{ storage.isSongLiked(song.id) ? '♥' : '♡' }}
-              </span>
-            </button>
-            <button class="btn-row-action" (click)="openAddToPlaylist(song)" title="Add to Playlist">+</button>
-            <button class="btn-row-action" (click)="downloadSong(song)" title="Download to Device">↓</button>
-          </div>
-        </div>
+      <div class="track-table" *ngIf="storage.recentUnique().length > 0">
+        <ng-container *ngTemplateOutlet="trackHeader"></ng-container>
+        <ng-container *ngFor="let song of storage.recentUnique(); let idx = index; trackBy: trackBySong">
+          <ng-container *ngTemplateOutlet="trackRow; context: { $implicit: song, idx: idx, list: storage.recentUnique() }"></ng-container>
+        </ng-container>
       </div>
 
-      <div class="empty-state-clean" *ngIf="storage.history().length === 0">
-        <p>No listening history yet. Start playing music to build your history timeline.</p>
+      <div class="empty-state-clean" *ngIf="storage.recentUnique().length === 0">
+        <p>Nothing here yet. Songs you listen to will show up here.</p>
       </div>
     </div>
 
     <!-- ==================== TAB: AI ANALYTICS ==================== -->
-    <div class="page-content" *ngIf="selectedTab() === 'ai' && !isSearching() && !selectedArtist() && !selectedAlbum() && !selectedMoodTitle()">
+    <div class="page-content" *ngIf="selectedTab() === 'ai' && showRootPage()">
       
       <!-- AI Hero Banner -->
       <div class="ai-hero-card">
@@ -784,7 +716,7 @@
     </div>
 
     <!-- ==================== TAB: SERVER HUD ==================== -->
-    <div class="page-content" *ngIf="selectedTab() === 'server' && !isSearching() && !selectedArtist() && !selectedAlbum() && !selectedMoodTitle()">
+    <div class="page-content" *ngIf="selectedTab() === 'server' && showRootPage()">
       <div class="content-header-row">
         <div>
           <h1 class="content-title">Raspberry Pi Server Command Deck</h1>
@@ -872,7 +804,7 @@
                  [class.selected]="chat.activeFriend()?.id === rel.friend.id"
                  (click)="selectChatFriend(rel.friend)">
               <div class="chat-avatar-wrap">
-                <img [src]="rel.friend.profile_picture_url || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=120&auto=format&fit=crop&q=80'" class="chat-user-avatar" />
+                <img (error)="onImgError($event)" loading="lazy" decoding="async" [src]="rel.friend.profile_picture_url || avatarPlaceholder" class="chat-user-avatar" />
                 <span class="chat-status-dot online"></span>
               </div>
               <div class="chat-user-info">
@@ -916,7 +848,7 @@
 
             <div class="chat-search-section-label" *ngIf="chat.searchResults().length > 0">Search Results</div>
             <div class="chat-user-item search-mode" *ngFor="let u of chat.searchResults()">
-              <img [src]="u.profile_picture_url || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=120&auto=format&fit=crop&q=80'" class="chat-user-avatar" />
+              <img (error)="onImgError($event)" loading="lazy" decoding="async" [src]="u.profile_picture_url || avatarPlaceholder" class="chat-user-avatar" />
               <div class="chat-user-info">
                 <span class="chat-username">{{ u.username }}</span>
                 <span class="chat-preview-text">Listener</span>
@@ -928,7 +860,7 @@
 
             <div class="chat-search-section-label">Community Members</div>
             <div class="chat-user-item search-mode" *ngFor="let u of chat.availableUsers()">
-              <img [src]="u.profile_picture_url || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=120&auto=format&fit=crop&q=80'" class="chat-user-avatar" />
+              <img (error)="onImgError($event)" loading="lazy" decoding="async" [src]="u.profile_picture_url || avatarPlaceholder" class="chat-user-avatar" />
               <div class="chat-user-info">
                 <span class="chat-username">{{ u.username }}</span>
                 <span class="chat-preview-text">PKP Music Streamer</span>
@@ -942,13 +874,14 @@
           <!-- 3. PENDING REQUESTS SUBTAB -->
           <div class="chat-panel-scroll" *ngIf="chatActiveSubTab() === 'requests'">
             <div class="chat-user-item request-mode" *ngFor="let req of chat.pendingRequests()">
-              <img [src]="req.friend.profile_picture_url || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=120&auto=format&fit=crop&q=80'" class="chat-user-avatar" />
+              <img (error)="onImgError($event)" loading="lazy" decoding="async" [src]="req.friend.profile_picture_url || avatarPlaceholder" class="chat-user-avatar" />
               <div class="chat-user-info">
                 <span class="chat-username">{{ req.friend.username }}</span>
                 <span class="chat-preview-text">Sent you a friend request</span>
               </div>
               <div class="request-btn-group">
                 <button class="btn-req-accept" (click)="acceptPendingFriendRequest(req)">Accept</button>
+                <button class="btn-req-decline" (click)="declinePendingFriendRequest(req)">Decline</button>
               </div>
             </div>
 
@@ -970,7 +903,7 @@
             <div class="chat-room-header">
               <div class="chat-room-user">
                 <div class="chat-avatar-wrap">
-                  <img [src]="chat.activeFriend()?.profile_picture_url || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=120&auto=format&fit=crop&q=80'" class="chat-room-avatar" />
+                  <img (error)="onImgError($event)" loading="lazy" decoding="async" [src]="chat.activeFriend()?.profile_picture_url || avatarPlaceholder" class="chat-room-avatar" />
                   <span class="chat-status-dot online"></span>
                 </div>
                 <div class="chat-room-meta">
@@ -1017,7 +950,7 @@
                     <!-- Rich Embedded Song Share Card -->
                     <div class="bubble-song-card" *ngIf="msg.message_type === 'song_share'">
                       <ng-container *ngIf="parseSharedSong(msg.content) as shared">
-                        <img [src]="shared.cover_art_url || 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=120&auto=format&fit=crop&q=80'" class="shared-song-thumb" />
+                        <img (error)="onImgError($event)" loading="lazy" decoding="async" [src]="shared.cover_art_url || artPlaceholder" class="shared-song-thumb" />
                         <div class="shared-song-meta">
                           <span class="shared-tag">🎵 SHARED TRACK</span>
                           <span class="shared-title">{{ shared.title }}</span>
@@ -1087,7 +1020,7 @@
               
               <div class="quick-friends-row" *ngIf="chat.friends().length > 0">
                 <div class="quick-friend-chip" *ngFor="let rel of chat.friends().slice(0, 4)" (click)="selectChatFriend(rel.friend)">
-                  <img [src]="rel.friend.profile_picture_url || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=120&auto=format&fit=crop&q=80'" class="chip-avatar" />
+                  <img (error)="onImgError($event)" loading="lazy" decoding="async" [src]="rel.friend.profile_picture_url || avatarPlaceholder" class="chip-avatar" />
                   <span>{{ rel.friend.username }}</span>
                 </div>
               </div>
@@ -1098,82 +1031,168 @@
       </div>
     </div>
 
-    <!-- ==================== ARTIST DETAIL VIEW ==================== -->
-    <div class="page-content" *ngIf="selectedArtist()">
+    <!-- ==================== DETAIL LOADING SKELETON ==================== -->
+    <div class="page-content" *ngIf="detailLoading()">
       <button class="btn-back-breadcrumb" (click)="clearDetailView()">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
-        <span>Back to browse</span>
+        <span>Back</span>
       </button>
-
-      <div class="detail-hero-box">
-        <h1 class="detail-hero-title">{{ selectedArtist()?.name }}</h1>
-        <p class="detail-hero-sub">{{ selectedArtist()?.subscribers }}</p>
-      </div>
-
-      <div class="content-header-row" style="margin-top: 2rem;">
-        <h2 class="content-title">Top Tracks</h2>
-      </div>
-
-      <div class="track-table">
-        <div class="table-body-row" 
-             *ngFor="let song of selectedArtist()?.songs; let idx = index"
-             [class.active]="player.currentSong()?.id === song.id"
-             (click)="playSongNow(song, selectedArtist()?.songs)">
-          <span class="col-num">{{ idx + 1 }}</span>
-          <div class="col-main">
-            <img [src]="song.cover_art_url || 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=120&auto=format&fit=crop&q=80'" class="table-thumb" />
-            <div class="table-titles">
-              <span class="title-primary">{{ song.title }}</span>
-              <span class="title-secondary">{{ song.artist }}</span>
-            </div>
-          </div>
-          <div class="col-actions" (click)="$event.stopPropagation()">
-            <button class="btn-row-action" (click)="toggleLike(song)">
-              <span [style.color]="storage.isSongLiked(song.id) ? 'var(--accent-red)' : 'var(--text-muted)'">
-                {{ storage.isSongLiked(song.id) ? '♥' : '♡' }}
-              </span>
-            </button>
-            <button class="btn-row-action" (click)="openAddToPlaylist(song)" title="Add to Playlist">+</button>
-            <button class="btn-row-action" (click)="downloadSong(song)" title="Download to Device">↓</button>
-          </div>
+      <div class="detail-hero">
+        <div class="detail-hero-art skeleton"></div>
+        <div class="detail-hero-meta" style="flex: 1;">
+          <div class="skeleton skeleton-line short"></div>
+          <div class="skeleton skeleton-title" style="width: 60%; height: 36px;"></div>
+          <div class="skeleton skeleton-line" style="width: 30%;"></div>
         </div>
+      </div>
+      <div class="track-table" style="margin-top: 2rem;">
+        <div class="skeleton-row" *ngFor="let _ of skeletonRows"><div class="skeleton sk-thumb"></div><div class="sk-lines"><div class="skeleton skeleton-line"></div><div class="skeleton skeleton-line short"></div></div></div>
       </div>
     </div>
 
-    <!-- ==================== ALBUM DETAIL VIEW ==================== -->
-    <div class="page-content" *ngIf="selectedAlbum()">
+    <!-- ==================== ARTIST DETAIL VIEW ==================== -->
+    <div class="page-content" *ngIf="selectedArtist() && !detailLoading()">
       <button class="btn-back-breadcrumb" (click)="clearDetailView()">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
-        <span>Back to browse</span>
+        <span>Back</span>
       </button>
+      <div class="detail-hero">
+        <img loading="lazy" decoding="async" class="detail-hero-art circle" [src]="bestThumb(selectedArtist()!.thumbnails) || artPlaceholder" (error)="onImgError($event)" alt="" />
+        <div class="detail-hero-meta">
+          <span class="lib-tag">ARTIST</span>
+          <h1 class="detail-hero-title">{{ selectedArtist()?.name }}</h1>
+          <p class="detail-hero-sub">
+            <span *ngIf="selectedArtist()?.subscribers">{{ selectedArtist()?.subscribers }} subscribers · </span>{{ selectedArtist()?.songs?.length || 0 }} songs
+          </p>
+          <div class="hero-actions" *ngIf="selectedArtist()?.songs?.length">
+            <button class="btn-hero-play" (click)="playAllSongs(selectedArtist()!.songs)"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.14v13.72a1 1 0 0 0 1.52.85l10.6-6.86a1 1 0 0 0 0-1.7L9.52 4.29A1 1 0 0 0 8 5.14z"/></svg><span>Play</span></button>
+            <button class="btn-hero-ghost" (click)="shufflePlay(selectedArtist()!.songs)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 3h5v5"></path><path d="M4 20L21 3"></path><path d="M21 16v5h-5"></path><path d="M15 15l6 6"></path><path d="M4 4l5 5"></path></svg><span>Shuffle</span></button>
+          </div>
+        </div>
+      </div>
 
-      <div class="detail-hero-box">
-        <h1 class="detail-hero-title">{{ selectedAlbum()?.title }}</h1>
-        <p class="detail-hero-sub">{{ selectedAlbum()?.trackCount }} Tracks</p>
+      <section class="feed-section" *ngIf="selectedArtist()?.albums?.length" style="margin-top: 2rem;">
+        <div class="feed-section-header">
+          <h2 class="feed-section-title">Albums &amp; Singles</h2>
+          <div class="shelf-header-actions">
+            <button class="btn-shelf-nav" (click)="scrollShelf(albumShelf, -1)" aria-label="Scroll left"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="m15 18-6-6 6-6"/></svg></button>
+            <button class="btn-shelf-nav" (click)="scrollShelf(albumShelf, 1)" aria-label="Scroll right"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="m9 18 6-6-6-6"/></svg></button>
+          </div>
+        </div>
+        <div class="shelf" #albumShelf>
+          <div class="media-card" *ngFor="let alb of selectedArtist()!.albums" (click)="alb.browseId && openAlbum(alb.browseId)">
+            <div class="card-cover-box">
+              <img [src]="bestThumb(alb.thumbnails) || artPlaceholder" class="card-cover-img" loading="lazy" decoding="async" (error)="onImgError($event)" alt="" />
+            </div>
+            <div class="card-info">
+              <span class="card-title">{{ alb.title }}</span>
+              <span class="card-sub">{{ alb.year || alb.type || 'Album' }}</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <div class="content-header-row" style="margin-top: 2rem;">
+        <h2 class="content-title">Songs</h2>
+      </div>
+      <div class="track-table">
+        <ng-container *ngFor="let song of selectedArtist()?.songs; let idx = index; trackBy: trackBySong">
+          <ng-container *ngTemplateOutlet="trackRow; context: { $implicit: song, idx: idx, list: selectedArtist()?.songs }"></ng-container>
+        </ng-container>
+      </div>
+    </div>
+
+    <!-- ==================== ALBUM / YOUTUBE PLAYLIST DETAIL VIEW ==================== -->
+    <div class="page-content" *ngIf="selectedAlbum() && !detailLoading()">
+      <button class="btn-back-breadcrumb" (click)="clearDetailView()">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+        <span>Back</span>
+      </button>
+      <div class="detail-hero">
+        <img loading="lazy" decoding="async" class="detail-hero-art" [src]="bestThumb(selectedAlbum()!.thumbnails) || selectedAlbum()?.songs?.[0]?.cover_art_url || artPlaceholder" (error)="onImgError($event)" alt="" />
+        <div class="detail-hero-meta">
+          <span class="lib-tag">{{ selectedAlbum()?.songs?.[0]?.album_id?.startsWith('MPRE') ? 'ALBUM' : 'PLAYLIST' }}</span>
+          <h1 class="detail-hero-title">{{ selectedAlbum()?.title }}</h1>
+          <p class="detail-hero-sub">{{ selectedAlbum()?.songs?.length || 0 }} songs · {{ totalDuration(selectedAlbum()?.songs) }}</p>
+          <div class="hero-actions" *ngIf="selectedAlbum()?.songs?.length">
+            <button class="btn-hero-play" (click)="playAllSongs(selectedAlbum()!.songs)"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.14v13.72a1 1 0 0 0 1.52.85l10.6-6.86a1 1 0 0 0 0-1.7L9.52 4.29A1 1 0 0 0 8 5.14z"/></svg><span>Play</span></button>
+            <button class="btn-hero-ghost" (click)="shufflePlay(selectedAlbum()!.songs)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 3h5v5"></path><path d="M4 20L21 3"></path><path d="M21 16v5h-5"></path><path d="M15 15l6 6"></path><path d="M4 4l5 5"></path></svg><span>Shuffle</span></button>
+          </div>
+        </div>
       </div>
 
       <div class="track-table" style="margin-top: 2rem;">
-        <div class="table-body-row" 
-             *ngFor="let song of selectedAlbum()?.songs; let idx = index"
-             [class.active]="player.currentSong()?.id === song.id"
-             (click)="playSongNow(song, selectedAlbum()?.songs)">
-          <span class="col-num">{{ idx + 1 }}</span>
-          <div class="col-main">
-            <div class="table-titles">
-              <span class="title-primary">{{ song.title }}</span>
-              <span class="title-secondary">{{ song.artist }}</span>
-            </div>
-          </div>
-          <div class="col-actions" (click)="$event.stopPropagation()">
-            <button class="btn-row-action" (click)="toggleLike(song)">
-              <span [style.color]="storage.isSongLiked(song.id) ? 'var(--accent-red)' : 'var(--text-muted)'">
-                {{ storage.isSongLiked(song.id) ? '♥' : '♡' }}
-              </span>
-            </button>
-            <button class="btn-row-action" (click)="openAddToPlaylist(song)" title="Add to Playlist">+</button>
-            <button class="btn-row-action" (click)="downloadSong(song)" title="Download to Device">↓</button>
+        <ng-container *ngTemplateOutlet="trackHeader"></ng-container>
+        <ng-container *ngFor="let song of selectedAlbum()?.songs; let idx = index; trackBy: trackBySong">
+          <ng-container *ngTemplateOutlet="trackRow; context: { $implicit: song, idx: idx, list: selectedAlbum()?.songs }"></ng-container>
+        </ng-container>
+      </div>
+      <div class="empty-state-clean" *ngIf="!selectedAlbum()?.songs?.length">
+        <p>This one couldn't be loaded right now. Please try again in a moment.</p>
+      </div>
+    </div>
+
+    <!-- ==================== USER PLAYLIST DETAIL VIEW ==================== -->
+    <div class="page-content" *ngIf="selectedPlaylist() as pl">
+      <button class="btn-back-breadcrumb" (click)="clearDetailView()">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+        <span>Back</span>
+      </button>
+      <div class="detail-hero">
+        <div class="detail-hero-art playlist-mosaic large">
+          <ng-container *ngIf="playlistCovers(pl).length >= 4; else plSingle">
+            <img loading="lazy" decoding="async" *ngFor="let c of playlistCovers(pl).slice(0, 4)" [src]="c" (error)="onImgError($event)" alt="" />
+          </ng-container>
+          <ng-template #plSingle><img loading="lazy" decoding="async" [src]="playlistCovers(pl)[0] || artPlaceholder" (error)="onImgError($event)" alt="" /></ng-template>
+        </div>
+        <div class="detail-hero-meta">
+          <span class="lib-tag">PLAYLIST</span>
+          <h1 class="detail-hero-title">{{ pl.name }}</h1>
+          <p class="detail-hero-sub">{{ pl.items?.length || 0 }} songs · {{ totalDuration(playlistSongs(pl)) }}</p>
+          <div class="hero-actions">
+            <button class="btn-hero-play" *ngIf="pl.items?.length" (click)="playPlaylist(pl)"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.14v13.72a1 1 0 0 0 1.52.85l10.6-6.86a1 1 0 0 0 0-1.7L9.52 4.29A1 1 0 0 0 8 5.14z"/></svg><span>Play</span></button>
+            <button class="btn-hero-ghost" *ngIf="(pl.items?.length || 0) > 1" (click)="shufflePlay(playlistSongs(pl))"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 3h5v5"></path><path d="M4 20L21 3"></path><path d="M21 16v5h-5"></path><path d="M15 15l6 6"></path><path d="M4 4l5 5"></path></svg><span>Shuffle</span></button>
+            <button class="btn-hero-ghost danger" (click)="deletePlaylist(pl)">Delete</button>
           </div>
         </div>
+      </div>
+
+      <div class="track-table" style="margin-top: 2rem;" *ngIf="pl.items?.length">
+        <ng-container *ngTemplateOutlet="trackHeader"></ng-container>
+        <ng-container *ngFor="let song of playlistSongs(pl); let idx = index; trackBy: trackBySong">
+          <ng-container *ngTemplateOutlet="trackRow; context: { $implicit: song, idx: idx, list: playlistSongs(pl), playlist: pl }"></ng-container>
+        </ng-container>
+      </div>
+      <div class="empty-state-clean" *ngIf="!pl.items?.length">
+        <p>This playlist is empty. Use the <strong>+</strong> button on any song to add it here.</p>
+      </div>
+    </div>
+
+    <!-- ==================== MOOD / GENRE VIEW ==================== -->
+    <div class="page-content" *ngIf="selectedMoodTitle() && !detailLoading()">
+      <button class="btn-back-breadcrumb" (click)="clearDetailView()">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+        <span>Back</span>
+      </button>
+      <div class="mood-hero" [style.background]="moodGradient(selectedMoodTitle()!)">
+        <span class="lib-tag">MOOD</span>
+        <h1 class="detail-hero-title">{{ selectedMoodTitle() }}</h1>
+        <p class="detail-hero-sub">{{ moodPlaylists().length }} playlists</p>
+      </div>
+      <div class="grid-cards-container" style="margin-top: 2rem;" *ngIf="moodPlaylists().length">
+        <div class="media-card" *ngFor="let item of moodPlaylists(); trackBy: trackByItem" (click)="handleDashboardItemClick(item)">
+          <div class="card-cover-box">
+            <img [src]="item.image_url || artPlaceholder" class="card-cover-img" loading="lazy" decoding="async" (error)="onImgError($event)" alt="" />
+            <button class="card-floating-play" aria-label="Open"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.14v13.72a1 1 0 0 0 1.52.85l10.6-6.86a1 1 0 0 0 0-1.7L9.52 4.29A1 1 0 0 0 8 5.14z"/></svg></button>
+          </div>
+          <div class="card-info">
+            <span class="card-title">{{ item.title }}</span>
+            <span class="card-sub" *ngIf="item.subtitle">{{ item.subtitle }}</span>
+          </div>
+        </div>
+      </div>
+      <div class="empty-state-clean" *ngIf="!moodPlaylists().length">
+        <p>No playlists found for this mood right now.</p>
       </div>
     </div>
 
@@ -1190,29 +1209,37 @@
 
     <!-- Lyrics Content -->
     <div class="drawer-body" *ngIf="activePlayerSheet() === 'lyrics'">
-      <div class="lyrics-lines-list" *ngIf="lyrics.parsedLines().length > 0">
-        <div class="clean-lyric-line" 
-             *ngFor="let line of lyrics.parsedLines(); let idx = index"
-             [class.active]="lyrics.activeLineIndex() === idx"
-             (click)="player.seek(line.time)">
-          {{ line.text }}
-        </div>
-      </div>
-      <div class="drawer-empty" *ngIf="lyrics.parsedLines().length === 0">
-        <p>No synchronized lyrics available for this song.</p>
-      </div>
+      <ng-container *ngTemplateOutlet="lyricsView"></ng-container>
     </div>
 
     <!-- Queue Content -->
     <div class="drawer-body" *ngIf="activePlayerSheet() === 'queue'">
+      <div class="queue-section-label">NOW PLAYING</div>
+      <div class="queue-row current" *ngIf="player.currentSong() as cur">
+        <span class="eq-bars" [class.paused]="!player.isPlaying()"><i></i><i></i><i></i></span>
+        <img loading="lazy" decoding="async" [src]="cur.cover_art_url || artPlaceholder" class="q-thumb" (error)="onImgError($event)" alt="" />
+        <div class="q-titles">
+          <span class="q-title">{{ cur.title }}</span>
+          <span class="q-artist">{{ cur.artist }}</span>
+        </div>
+      </div>
+
+      <div class="queue-section-label" style="display: flex; justify-content: space-between; align-items: center;">
+        <span>UP NEXT · {{ player.upNext().length }}</span>
+        <button class="btn-shelf-text" *ngIf="player.upNext().length" (click)="player.clearQueue()">Clear</button>
+      </div>
       <div class="queue-tracks-list">
-        <div class="queue-row" *ngFor="let song of player.queue(); let idx = index" (click)="player.playSong(song)">
-          <span class="q-idx">{{ idx + 1 }}</span>
-          <img [src]="song.cover_art_url || 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=120&auto=format&fit=crop&q=80'" class="q-thumb" />
+        <div class="queue-row" *ngFor="let song of player.upNext(); let i = index; trackBy: trackBySong" (click)="player.playQueueIndex(player.currentIndex() + 1 + i)">
+          <span class="q-idx">{{ i + 1 }}</span>
+          <img [src]="song.cover_art_url || artPlaceholder" class="q-thumb" loading="lazy" (error)="onImgError($event)" alt="" />
           <div class="q-titles">
             <span class="q-title">{{ song.title }}</span>
             <span class="q-artist">{{ song.artist }}</span>
           </div>
+          <button class="btn-row-action delete" (click)="$event.stopPropagation(); player.removeFromQueue(player.currentIndex() + 1 + i)" title="Remove from queue" aria-label="Remove">✕</button>
+        </div>
+        <div class="drawer-empty" *ngIf="player.upNext().length === 0">
+          <p>Nothing queued. {{ player.autoplay() ? 'Autoplay will pick similar songs when this one ends.' : '' }}</p>
         </div>
       </div>
     </div>
@@ -1227,7 +1254,7 @@
 
     <!-- Left Track Details -->
     <div class="player-left-block" (click)="showFullScreenPlayer.set(true)">
-      <img [src]="player.currentSong()?.cover_art_url || 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=120&auto=format&fit=crop&q=80'" class="player-thumb" />
+      <img (error)="onImgError($event)" [src]="player.currentSong()?.cover_art_url || artPlaceholder" class="player-thumb" />
       <div class="player-song-meta">
         <span class="song-title-text">{{ player.currentSong()?.title }}</span>
         <span class="song-artist-text">{{ player.currentSong()?.artist }}</span>
@@ -1255,8 +1282,8 @@
         </button>
 
         <button class="btn-ctrl-play" (click)="player.togglePlay()" title="Play / Pause">
-          <span *ngIf="!player.isLoading() && !player.isPlaying()">▶</span>
-          <span *ngIf="!player.isLoading() && player.isPlaying()">⏸</span>
+          <span *ngIf="!player.isLoading() && !player.isPlaying()" class="ctrl-glyph"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.14v13.72a1 1 0 0 0 1.52.85l10.6-6.86a1 1 0 0 0 0-1.7L9.52 4.29A1 1 0 0 0 8 5.14z"/></svg></span>
+          <span *ngIf="!player.isLoading() && player.isPlaying()" class="ctrl-glyph"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1.2"/><rect x="14" y="4" width="4" height="16" rx="1.2"/></svg></span>
           <span *ngIf="player.isLoading()" class="spinner-small"></span>
         </button>
 
@@ -1264,20 +1291,21 @@
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 4 15 12 5 20 5 4"></polygon><line x1="19" y1="5" x2="19" y2="19"></line></svg>
         </button>
 
-        <button class="btn-ctrl-symbol" [class.active]="player.repeatMode() !== 'off'" (click)="player.toggleRepeat()" title="Repeat">
+        <button class="btn-ctrl-symbol repeat-btn" [class.active]="player.repeatMode() !== 'off'" [class.one]="player.repeatMode() === 'one'" (click)="player.toggleRepeat()" [title]="'Repeat: ' + player.repeatMode()">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="17 1 21 5 17 9"></polyline><path d="M3 11V9a4 4 0 0 1 4-4h14"></path><polyline points="7 23 3 19 7 15"></polyline><path d="M21 13v2a4 4 0 0 1-4 4H3"></path></svg>
         </button>
       </div>
 
       <!-- Scrubber Line -->
       <div class="player-scrubber-line">
-        <span class="scrub-time">{{ formatTime(player.currentTime()) }}</span>
+        <span class="scrub-time">{{ formatTime(displayTime()) }}</span>
         <input type="range" 
                class="scrub-slider" 
                min="0" 
                [max]="player.duration() > 0 ? player.duration() : 1" 
-               [value]="player.currentTime()" 
-               (input)="player.seek($any($event.target).value)" />
+               [value]="displayTime()"
+               (input)="onScrubInput($any($event.target).value)"
+               (change)="onScrubCommit($any($event.target).value)" />
         <span class="scrub-time">{{ formatTime(player.duration()) }}</span>
       </div>
     </div>
@@ -1286,8 +1314,8 @@
     <div class="player-right-block">
       <!-- Mobile Quick Play / Pause Button -->
       <button class="mobile-player-play-btn" (click)="player.togglePlay()" title="Play / Pause">
-        <span *ngIf="!player.isLoading() && !player.isPlaying()">▶</span>
-        <span *ngIf="!player.isLoading() && player.isPlaying()">⏸</span>
+        <span *ngIf="!player.isLoading() && !player.isPlaying()" class="ctrl-glyph"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.14v13.72a1 1 0 0 0 1.52.85l10.6-6.86a1 1 0 0 0 0-1.7L9.52 4.29A1 1 0 0 0 8 5.14z"/></svg></span>
+        <span *ngIf="!player.isLoading() && player.isPlaying()" class="ctrl-glyph"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1.2"/><rect x="14" y="4" width="4" height="16" rx="1.2"/></svg></span>
         <span *ngIf="player.isLoading()" class="spinner-small"></span>
       </button>
 
@@ -1365,7 +1393,7 @@
     <!-- Expanded Popup Body -->
     <div class="popup-main-content" *ngIf="!isFloatingCollapsed()">
       <div class="popup-track-row">
-        <img [src]="player.currentSong()?.cover_art_url || 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=120&auto=format&fit=crop&q=80'" 
+        <img (error)="onImgError($event)" loading="lazy" decoding="async" [src]="player.currentSong()?.cover_art_url || artPlaceholder" 
              class="popup-art-thumb" 
              [class.spinning]="player.isPlaying()" />
         <div class="popup-meta">
@@ -1388,10 +1416,11 @@
                class="scrub-slider" 
                min="0" 
                [max]="player.duration() > 0 ? player.duration() : 1" 
-               [value]="player.currentTime()" 
-               (input)="player.seek($any($event.target).value)" />
+               [value]="displayTime()"
+               (input)="onScrubInput($any($event.target).value)"
+               (change)="onScrubCommit($any($event.target).value)" />
         <div class="popup-times-row">
-          <span>{{ formatTime(player.currentTime()) }}</span>
+          <span>{{ formatTime(displayTime()) }}</span>
           <span>{{ formatTime(player.duration()) }}</span>
         </div>
       </div>
@@ -1407,8 +1436,8 @@
         </button>
 
         <button class="btn-popup-play" (click)="player.togglePlay()" title="Play / Pause">
-          <span *ngIf="!player.isLoading() && !player.isPlaying()">▶</span>
-          <span *ngIf="!player.isLoading() && player.isPlaying()">⏸</span>
+          <span *ngIf="!player.isLoading() && !player.isPlaying()" class="ctrl-glyph"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.14v13.72a1 1 0 0 0 1.52.85l10.6-6.86a1 1 0 0 0 0-1.7L9.52 4.29A1 1 0 0 0 8 5.14z"/></svg></span>
+          <span *ngIf="!player.isLoading() && player.isPlaying()" class="ctrl-glyph"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1.2"/><rect x="14" y="4" width="4" height="16" rx="1.2"/></svg></span>
           <span *ngIf="player.isLoading()" class="spinner-small"></span>
         </button>
 
@@ -1424,15 +1453,15 @@
 
     <!-- Mini Collapsed Pill Body -->
     <div class="popup-mini-body" *ngIf="isFloatingCollapsed()">
-      <img [src]="player.currentSong()?.cover_art_url || 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=120&auto=format&fit=crop&q=80'" 
+      <img (error)="onImgError($event)" loading="lazy" decoding="async" [src]="player.currentSong()?.cover_art_url || artPlaceholder" 
            class="popup-art-thumb mini" 
            [class.spinning]="player.isPlaying()" />
       <div class="popup-mini-meta">
         <span class="popup-song-title truncate">{{ player.currentSong()?.title }}</span>
       </div>
       <button class="btn-popup-play mini" (click)="player.togglePlay()">
-        <span *ngIf="!player.isLoading() && !player.isPlaying()">▶</span>
-        <span *ngIf="!player.isLoading() && player.isPlaying()">⏸</span>
+        <span *ngIf="!player.isLoading() && !player.isPlaying()" class="ctrl-glyph"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.14v13.72a1 1 0 0 0 1.52.85l10.6-6.86a1 1 0 0 0 0-1.7L9.52 4.29A1 1 0 0 0 8 5.14z"/></svg></span>
+        <span *ngIf="!player.isLoading() && player.isPlaying()" class="ctrl-glyph"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1.2"/><rect x="14" y="4" width="4" height="16" rx="1.2"/></svg></span>
       </button>
     </div>
 
@@ -1463,11 +1492,11 @@
       </div>
       <span>Chat</span>
     </button>
-    <button class="mob-btn" [class.active]="selectedTab() === 'ai' && !isSearching()" (click)="setTab('ai')">
+    <button class="mob-btn" *ngIf="auth.isAdmin()" [class.active]="selectedTab() === 'ai' && !isSearching()" (click)="setTab('ai')">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"></path><circle cx="12" cy="12" r="4"></circle></svg>
       <span>AI</span>
     </button>
-    <button class="mob-btn" [class.active]="selectedTab() === 'server' && !isSearching()" (click)="setTab('server')">
+    <button class="mob-btn" *ngIf="auth.isAdmin()" [class.active]="selectedTab() === 'server' && !isSearching()" (click)="setTab('server')">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="20" height="8" x="2" y="2" rx="2" ry="2"></rect><rect width="20" height="8" x="2" y="14" rx="2" ry="2"></rect></svg>
       <span>Server</span>
     </button>
@@ -1488,16 +1517,19 @@
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"></polyline></svg>
       </button>
 
-      <span class="fs-playing-tag">PLAYING FROM LIBRARY</span>
+      <span class="fs-playing-tag">NOW PLAYING</span>
 
-      <button class="fs-btn-icon" (click)="toggleSheet('lyrics')">
+      <button class="fs-btn-icon" [class.active]="fsShowLyrics()" (click)="fsShowLyrics.set(!fsShowLyrics())" title="Lyrics" aria-label="Toggle lyrics">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>
       </button>
     </div>
 
-    <!-- Artwork -->
-    <div class="fs-artwork-container">
-      <img [src]="player.currentSong()?.cover_art_url || 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=600&auto=format&fit=crop&q=80'" class="fs-artwork-image" />
+    <!-- Artwork (or lyrics) -->
+    <div class="fs-artwork-container" *ngIf="!fsShowLyrics()">
+      <img [src]="player.currentSong()?.cover_art_url || artPlaceholder" class="fs-artwork-image" [class.paused]="!player.isPlaying()" (error)="onImgError($event)" alt="" />
+    </div>
+    <div class="fs-lyrics-container" *ngIf="fsShowLyrics()">
+      <ng-container *ngTemplateOutlet="lyricsView"></ng-container>
     </div>
 
     <!-- Song Info -->
@@ -1522,10 +1554,11 @@
              class="fs-slider" 
              min="0" 
              [max]="player.duration() > 0 ? player.duration() : 1" 
-             [value]="player.currentTime()" 
-             (input)="player.seek($any($event.target).value)" />
+             [value]="displayTime()"
+               (input)="onScrubInput($any($event.target).value)"
+               (change)="onScrubCommit($any($event.target).value)" />
       <div class="fs-times-row">
-        <span>{{ formatTime(player.currentTime()) }}</span>
+        <span>{{ formatTime(displayTime()) }}</span>
         <span>{{ formatTime(player.duration()) }}</span>
       </div>
     </div>
@@ -1541,8 +1574,8 @@
       </button>
 
       <button class="fs-hero-play-btn" (click)="player.togglePlay()">
-        <span *ngIf="!player.isLoading() && !player.isPlaying()">▶</span>
-        <span *ngIf="!player.isLoading() && player.isPlaying()">⏸</span>
+        <span *ngIf="!player.isLoading() && !player.isPlaying()" class="ctrl-glyph"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.14v13.72a1 1 0 0 0 1.52.85l10.6-6.86a1 1 0 0 0 0-1.7L9.52 4.29A1 1 0 0 0 8 5.14z"/></svg></span>
+        <span *ngIf="!player.isLoading() && player.isPlaying()" class="ctrl-glyph"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1.2"/><rect x="14" y="4" width="4" height="16" rx="1.2"/></svg></span>
         <span *ngIf="player.isLoading()" class="spinner-small"></span>
       </button>
 
@@ -1600,3 +1633,119 @@
     </div>
   </div>
 </div>
+
+<!-- ==========================================
+     SHARED TEMPLATES
+     ========================================== -->
+<ng-template #shelfTpl let-sec>
+  <section class="feed-section">
+    <div class="feed-section-header">
+      <h2 class="feed-section-title">{{ sec.title }}</h2>
+      <div class="shelf-header-actions">
+        <button class="btn-shelf-text" *ngIf="sectionSongs(sec).length > 1" (click)="playSection(sec)">Play all</button>
+        <button class="btn-shelf-nav" (click)="scrollShelf(shelf, -1)" aria-label="Scroll left"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="m15 18-6-6 6-6"/></svg></button>
+        <button class="btn-shelf-nav" (click)="scrollShelf(shelf, 1)" aria-label="Scroll right"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="m9 18 6-6-6-6"/></svg></button>
+      </div>
+    </div>
+    <div class="shelf" #shelf>
+      <div class="media-card" *ngFor="let item of sec.items; trackBy: trackByItem"
+           [class.mood-card]="item.type === 'mood'"
+           [class.is-playing]="item.type === 'song' && player.currentSong()?.id === item.id"
+           (click)="handleDashboardItemClick(item, sec)">
+        <div class="card-cover-box" [class.circle]="item.type === 'artist'" *ngIf="item.type !== 'mood'">
+          <img [src]="item.image_url || artPlaceholder" class="card-cover-img" loading="lazy" decoding="async" (error)="onImgError($event)" alt="" />
+          <button class="card-floating-play" *ngIf="item.type === 'song' || item.type === 'playlist' || item.type === 'album'"
+                  (click)="$event.stopPropagation(); handleDashboardItemClick(item, sec)" aria-label="Play">
+            <ng-container *ngIf="item.type === 'song' && player.currentSong()?.id === item.id && player.isPlaying(); else playGlyph"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1.2"/><rect x="14" y="4" width="4" height="16" rx="1.2"/></svg></ng-container>
+            <ng-template #playGlyph><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.14v13.72a1 1 0 0 0 1.52.85l10.6-6.86a1 1 0 0 0 0-1.7L9.52 4.29A1 1 0 0 0 8 5.14z"/></svg></ng-template>
+          </button>
+        </div>
+        <div class="mood-tile" *ngIf="item.type === 'mood'" [style.background]="moodGradient(item.title)">
+          <span>{{ item.title }}</span>
+        </div>
+        <div class="card-info" [class.center]="item.type === 'artist'" *ngIf="item.type !== 'mood'">
+          <span class="card-title">{{ item.title }}</span>
+          <span class="card-sub" *ngIf="item.subtitle">{{ item.subtitle }}</span>
+        </div>
+      </div>
+    </div>
+  </section>
+</ng-template>
+
+<ng-template #shelfSkeleton>
+  <section class="feed-section" aria-hidden="true">
+    <div class="feed-section-header"><div class="skeleton skeleton-title"></div></div>
+    <div class="shelf">
+      <div class="media-card skeleton-card" *ngFor="let _ of skeletonCards">
+        <div class="card-cover-box skeleton"></div>
+        <div class="skeleton skeleton-line"></div>
+        <div class="skeleton skeleton-line short"></div>
+      </div>
+    </div>
+  </section>
+</ng-template>
+
+<ng-template #trackHeader>
+  <div class="table-header-row">
+    <span class="col-num">#</span>
+    <span class="col-main">TITLE</span>
+    <span class="col-album">ALBUM</span>
+    <span class="col-time"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg></span>
+    <span class="col-actions"></span>
+  </div>
+</ng-template>
+
+<ng-template #trackRow let-song let-idx="idx" let-list="list" let-playlist="playlist" let-downloaded="downloaded">
+  <div class="table-body-row" [class.active]="player.currentSong()?.id === song.id" (click)="playSongNow(song, list)">
+    <span class="col-num">
+      <span class="num-text" *ngIf="player.currentSong()?.id !== song.id">{{ idx + 1 }}</span>
+      <span class="eq-bars" *ngIf="player.currentSong()?.id === song.id" [class.paused]="!player.isPlaying()"><i></i><i></i><i></i></span>
+      <span class="play-icon-hover"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.14v13.72a1 1 0 0 0 1.52.85l10.6-6.86a1 1 0 0 0 0-1.7L9.52 4.29A1 1 0 0 0 8 5.14z"/></svg></span>
+    </span>
+    <div class="col-main">
+      <img [src]="song.cover_art_url || artPlaceholder" class="table-thumb" loading="lazy" decoding="async" (error)="onImgError($event)" alt="" />
+      <div class="table-titles">
+        <span class="title-primary">{{ song.title }}</span>
+        <span class="title-secondary">
+          <span class="offline-dot" *ngIf="storage.isDownloaded(song.id)" title="Available offline">↓</span>{{ song.artist }}
+        </span>
+      </div>
+    </div>
+    <span class="col-album">{{ song.album || '' }}</span>
+    <span class="col-time">{{ song.duration_ms ? formatTime(song.duration_ms / 1000) : '' }}</span>
+    <div class="col-actions" (click)="$event.stopPropagation()">
+      <button class="btn-row-action like" [class.liked]="storage.isSongLiked(song.id)" (click)="toggleLike(song)" [title]="storage.isSongLiked(song.id) ? 'Remove from Liked Songs' : 'Save to Liked Songs'">
+        {{ storage.isSongLiked(song.id) ? '♥' : '♡' }}
+      </button>
+      <button class="btn-row-action" (click)="playNextInQueue(song)" title="Play next" aria-label="Play next">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h13M3 12h9M3 18h9"/><path d="m16 15 5 3-5 3z" fill="currentColor"/></svg>
+      </button>
+      <button class="btn-row-action" (click)="openAddToPlaylist(song)" title="Add to playlist" aria-label="Add to playlist">+</button>
+      <button class="btn-row-action hide-on-mobile" *ngIf="!downloaded && !storage.isDownloaded(song.id)" (click)="downloadSong(song)" title="Save for offline" aria-label="Download">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+      </button>
+      <button class="btn-row-action delete" *ngIf="downloaded" (click)="removeDownload(song)" title="Remove download" aria-label="Remove download">✕</button>
+      <button class="btn-row-action delete" *ngIf="playlist" (click)="removeSongFromPlaylist(playlist, song, $event)" title="Remove from playlist" aria-label="Remove from playlist">✕</button>
+    </div>
+  </div>
+</ng-template>
+
+<ng-template #lyricsView>
+  <div class="lyrics-meta" *ngIf="player.lyricsText()">Lyrics · {{ player.lyricsSource() }}</div>
+  <div class="lyrics-lines-list" *ngIf="player.isSyncedLyrics()">
+    <div class="lyric-line synced"
+         *ngFor="let line of player.syncedLines(); let idx = index"
+         [class.active]="player.activeLyricIndex() === idx"
+         [class.past]="idx < player.activeLyricIndex()"
+         (click)="player.seek(line.time)">
+      {{ line.text }}
+    </div>
+  </div>
+  <div class="lyrics-lines-list plain" *ngIf="!player.isSyncedLyrics() && player.lyricsText()">
+    <p class="lyric-line" *ngFor="let line of player.plainLyricLines()">{{ line || '\u00A0' }}</p>
+  </div>
+  <div class="drawer-empty" *ngIf="!player.lyricsText()">
+    <div class="spinner-modern" *ngIf="player.lyricsLoading()"></div>
+    <p *ngIf="!player.lyricsLoading()">No lyrics available for this song.</p>
+  </div>
+</ng-template>

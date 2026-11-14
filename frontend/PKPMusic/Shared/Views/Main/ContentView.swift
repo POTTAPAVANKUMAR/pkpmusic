@@ -52,11 +52,14 @@ struct ContentView: View {
                                 }
                                 .tag(5)
                             
-                            ServerHubView()
-                                .tabItem {
-                                    Label("Server", systemImage: "server.rack")
-                                }
-                                .tag(6)
+                            // Admin-only: every /admin endpoint requires an admin token.
+                            if authManager.isAdmin {
+                                ServerHubView()
+                                    .tabItem {
+                                        Label("Server", systemImage: "server.rack")
+                                    }
+                                    .tag(6)
+                            }
                             
                             WebView(urlString: "https://pkpmusic.pottapk.win/docs")
                                 .edgesIgnoringSafeArea(.top)
@@ -97,6 +100,9 @@ struct ContentView: View {
         .onOpenURL { url in
             handleDeepLink(url: url)
         }
+        .onChange(of: authManager.isAdmin) { _, isAdmin in
+            if !isAdmin && selectedTab == 6 { selectedTab = 0 }
+        }
     }
     
     private func handleDeepLink(url: URL) {
@@ -115,7 +121,7 @@ struct ContentView: View {
         case "offline", "downloads":
             selectedTab = 5
         case "server":
-            selectedTab = 6
+            if authManager.isAdmin { selectedTab = 6 }
         case "play":
             if let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
                let songId = components.queryItems?.first(where: { $0.name == "id" })?.value {

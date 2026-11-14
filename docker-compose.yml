@@ -1,14 +1,20 @@
-version: "3.9"
+# Secrets come from a .env file next to this compose file (never committed).
+# Copy .env.example to .env and fill it in before `docker compose up`.
 
 services:
   db:
     image: postgres:15-alpine
     environment:
-      POSTGRES_USER: pkpmusic
-      POSTGRES_PASSWORD: password
-      POSTGRES_DB: musicapp
+      POSTGRES_USER: ${POSTGRES_USER:-pkpmusic}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-musicapp}
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-pkpmusic} -d ${POSTGRES_DB:-musicapp}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
     restart: unless-stopped
 
   api:
@@ -16,21 +22,33 @@ services:
     ports:
       - "8000:8000"
     environment:
-      - DATABASE_URL=postgresql://pkpmusic:password@db:5432/musicapp
+      DATABASE_URL: postgresql://${POSTGRES_USER:-pkpmusic}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-musicapp}
+      SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in .env (python3 -c "import secrets; print(secrets.token_urlsafe(48))")}
+      ADMIN_EMAILS: ${ADMIN_EMAILS:-}
+      CORS_ORIGINS: ${CORS_ORIGINS:-*}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
     volumes:
       - ./library:/app/library
       - /var/run/docker.sock:/var/run/docker.sock
       - /sys:/host_sys:ro
       - /home/pavankumarpotta:/host_home
     depends_on:
-      - db
+      db:
+        condition: service_healthy
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
 
   pgadmin:
     image: dpage/pgadmin4:latest
     environment:
-      PGADMIN_DEFAULT_EMAIL: admin@pkpmusic.com
-      PGADMIN_DEFAULT_PASSWORD: admin
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_EMAIL:-admin@pkpmusic.com}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD:?Set PGADMIN_PASSWORD in .env}
     ports:
       - "5050:80"
     depends_on:

@@ -47,7 +47,11 @@ struct ServerFileExplorerView: View {
                 searchBar
                 
                 // ── 4. File / Directory List ──────────────────────────
-                if serverManager.isLoadingDirectory {
+                if serverManager.accessDenied {
+                    Spacer()
+                    AdminAccessRequiredView(onRetry: { serverManager.fetchDirectory(path: currentPath) })
+                    Spacer()
+                } else if serverManager.isLoadingDirectory {
                     Spacer()
                     ProgressView("Loading directory...")
                         .foregroundColor(.gray)
@@ -478,7 +482,7 @@ struct ServerFileEditorSheet: View {
                         .foregroundColor(.white)
                         .padding(8)
                         .background(Color.black)
-                        .onChange(of: fileContent) { _ in
+                        .onChange(of: fileContent) { _, _ in
                             hasChanges = true
                         }
                 }

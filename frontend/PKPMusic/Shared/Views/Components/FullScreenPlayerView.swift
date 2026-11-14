@@ -218,24 +218,10 @@ struct FullScreenPlayerView: View {
                             .padding(.top, 4)
                     }
                     
-                    // Scrubber
-                    VStack(spacing: 8) {
-                        Slider(value: Binding(get: {
-                            audioManager.progress
-                        }, set: { newValue in
-                            audioManager.seek(to: newValue)
-                        }), in: 0...(audioManager.duration > 0 ? audioManager.duration : 1))
-                        .accentColor(.white)
-                        
-                        HStack {
-                            Text(formatTime(audioManager.progress))
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundColor(.white.opacity(0.7))
-                            Spacer()
-                            Text(formatTime(audioManager.duration))
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundColor(.white.opacity(0.7))
-                        }
+                    // Scrubber (observes the playback clock on its own so the rest
+                    // of this screen doesn't re-render twice a second)
+                    PlayerScrubber(clock: audioManager.clock, duration: audioManager.duration) { target in
+                        audioManager.seek(to: target)
                     }
                     .padding(.horizontal, 30)
                     .padding(.top, 20)
@@ -395,6 +381,59 @@ struct FullScreenPlayerView: View {
 }
 
 
+/// Seek bar that only seeks when the drag ends (seeking on every drag tick made the
+/// thumb jump back and forth and flooded AVPlayer with seek requests).
+struct PlayerScrubber: View {
+    @ObservedObject var clock: PlaybackClock
+    let duration: Double
+    let onSeek: (Double) -> Void
+    
+    @State private var isDragging = false
+    @State private var dragValue: Double = 0
+    
+    private var upperBound: Double { duration > 0 ? duration : 1 }
+    
+    var body: some View {
+        VStack(spacing: 8) {
+            Slider(
+                value: Binding(
+                    get: { isDragging ? dragValue : min(max(clock.progress, 0), upperBound) },
+                    set: { dragValue = $0 }
+                ),
+                in: 0...upperBound,
+                onEditingChanged: { editing in
+                    if editing {
+                        dragValue = min(max(clock.progress, 0), upperBound)
+                        isDragging = true
+                    } else {
+                        onSeek(dragValue)
+                        isDragging = false
+                    }
+                }
+            )
+            .tint(.white)
+            
+            HStack {
+                Text(Self.format(isDragging ? dragValue : clock.progress))
+                    .font(.system(size: 12, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundColor(.white.opacity(0.7))
+                Spacer()
+                Text(duration > 0 ? "-" + Self.format(max(0, duration - (isDragging ? dragValue : clock.progress))) : "--:--")
+                    .font(.system(size: 12, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundColor(.white.opacity(0.7))
+            }
+        }
+    }
+    
+    static func format(_ time: Double) -> String {
+        guard time.isFinite else { return "0:00" }
+        let total = Int(max(0, time))
+        return String(format: "%d:%02d", total / 60, total % 60)
+    }
+}
+
 struct LyricLine: Identifiable, Equatable {
     let id = UUID()
     let time: Double
@@ -407,13 +446,14 @@ struct LyricsView: View {
     @Binding var isShowing: Bool
     @StateObject private var networkManager = NetworkManager.shared
     @StateObject private var audioManager = AudioPlayerManager.shared
+    @ObservedObject private var clock = AudioPlayerManager.shared.clock
     @State private var isLoadingLyrics = false
     @State private var currentLyrics: LyricsResponse?
     @State private var parsedLines: [LyricLine] = []
     
     private var activeLineIndex: Int? {
         guard !parsedLines.isEmpty else { return nil }
-        let progress = audioManager.progress
+        let progress = clock.progress
         for i in (0..<parsedLines.count).reversed() {
             if parsedLines[i].time <= progress {
                 return i
@@ -565,6 +605,8 @@ struct LyricsView: View {
     private func loadLyrics(for song: Song) {
         isLoadingLyrics = true
         networkManager.fetchLyrics(videoId: song.id) { lyrics in
+            // Drop a late response for a song that is no longer showing.
+            guard self.song?.id == song.id else { return }
             self.currentLyrics = lyrics
             if let lyrics = lyrics, lyrics.isSynced == true {
                 self.parsedLines = self.parseLRC(lyrics.lyrics)

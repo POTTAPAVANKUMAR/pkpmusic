@@ -35,3 +35,11 @@ DerivedData/
 # IDE
 .vscode/
 .idea/
+
+# Local data, logs and build artifacts
+*.db
+*.sqlite3
+*.log
+.pytest_cache/
+web/dist/
+web/.angular/

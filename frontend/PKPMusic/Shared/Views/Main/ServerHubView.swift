@@ -32,6 +32,10 @@ struct ServerHubView: View {
             ZStack {
                 themeManager.currentTheme.backgroundColor.edgesIgnoringSafeArea(.all)
                 
+                if serverManager.accessDenied {
+                    AdminAccessRequiredView(onRetry: { serverManager.fetchOverviewData() })
+                        .padding(.horizontal, 16)
+                } else {
                 ScrollView {
                     VStack(spacing: 20) {
                         
@@ -45,6 +49,23 @@ struct ServerHubView: View {
                             ProgressView("Connecting to Raspberry Pi...")
                                 .foregroundColor(.gray)
                                 .padding(.vertical, 20)
+                        } else if let error = serverManager.connectionError {
+                            VStack(spacing: 10) {
+                                Image(systemName: "wifi.exclamationmark")
+                                    .font(.system(size: 32))
+                                    .foregroundColor(.gray)
+                                Text("Can't reach the server")
+                                    .font(.headline)
+                                    .foregroundColor(.white)
+                                Text(error)
+                                    .font(.caption)
+                                    .foregroundColor(.gray)
+                                    .multilineTextAlignment(.center)
+                                Button("Retry") { serverManager.fetchOverviewData() }
+                                    .buttonStyle(.bordered)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 24)
                         }
                         
                         // ── 3. Cloudflare Services Health ──────────────────────
@@ -65,6 +86,7 @@ struct ServerHubView: View {
                 }
                 .refreshable {
                     serverManager.fetchOverviewData()
+                }
                 }
             }
             .navigationTitle("Server Hub")
@@ -824,4 +846,33 @@ struct SafariView: UIViewControllerRepresentable {
 
 extension URL: Identifiable {
     public var id: String { self.absoluteString }
+}
+
+
+/// Shown when the backend answers 401/403 for an admin-only endpoint.
+struct AdminAccessRequiredView: View {
+    var onRetry: (() -> Void)? = nil
+    
+    var body: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "lock.shield")
+                .font(.system(size: 44))
+                .foregroundColor(.gray)
+            Text("Admin access required")
+                .font(.title3.bold())
+                .foregroundColor(.white)
+            Text("This area is only available to administrator accounts. Sign in with an admin account to manage the server.")
+                .font(.subheadline)
+                .foregroundColor(.gray)
+                .multilineTextAlignment(.center)
+            if let onRetry = onRetry {
+                Button("Try Again", action: onRetry)
+                    .buttonStyle(.bordered)
+                    .tint(.white)
+                    .padding(.top, 4)
+            }
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity)
+    }
 }

@@ -8,6 +8,7 @@ struct ProfileSettingsView: View {
     @State private var inputImage: UIImage?
     @State private var profilePictureUrl: String?
     @State private var isUploading = false
+    @State private var uploadErrorMessage: String?
     @State private var searchQuery: String = ""
     
     var body: some View {
@@ -127,7 +128,8 @@ struct ProfileSettingsView: View {
                     }
                     .padding(.horizontal)
                     
-                    // ML Analytics Section
+                    // ML Analytics Section (admin only — the endpoints require admin)
+                    if authManager.isAdmin {
                     NavigationLink(destination: MLAnalyticsView()) {
                         HStack(spacing: 14) {
                             ZStack {
@@ -162,6 +164,7 @@ struct ProfileSettingsView: View {
                     }
                     .padding(.horizontal, 20)
                     .padding(.bottom, 10)
+                    }
                     
                     // Theme Selection Section
                     VStack(alignment: .leading, spacing: 14) {
@@ -257,6 +260,14 @@ struct ProfileSettingsView: View {
         .sheet(isPresented: $showingImagePicker, onDismiss: loadImage) {
             ImagePicker(image: $inputImage)
         }
+        .alert("Profile Picture", isPresented: Binding(
+            get: { uploadErrorMessage != nil },
+            set: { if !$0 { uploadErrorMessage = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(uploadErrorMessage ?? "")
+        }
     }
     
     func loadImage() {
@@ -264,8 +275,27 @@ struct ProfileSettingsView: View {
         uploadImage(image: inputImage)
     }
     
+    /// Scales the image down so its long edge is at most `maxDimension` points (at scale 1).
+    private func downscaled(_ image: UIImage, maxDimension: CGFloat = 512) -> UIImage {
+        let size = image.size
+        let longEdge = max(size.width, size.height)
+        guard longEdge > maxDimension, longEdge > 0 else { return image }
+        let ratio = maxDimension / longEdge
+        let target = CGSize(width: (size.width * ratio).rounded(), height: (size.height * ratio).rounded())
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: target, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: target))
+        }
+    }
+    
     func uploadImage(image: UIImage) {
-        guard let imageData = image.jpegData(compressionQuality: 0.5) else { return }
+        // Full-resolution photos are several MB once base64'd and get embedded in every
+        // friends/users list response, so send a 512px version.
+        guard let imageData = downscaled(image).jpegData(compressionQuality: 0.7) else {
+            uploadErrorMessage = "Could not process the selected image."
+            return
+        }
         let base64String = imageData.base64EncodedString()
         let dataString = "data:image/jpeg;base64,\(base64String)"
         
@@ -284,14 +314,34 @@ struct ProfileSettingsView: View {
         isUploading = true
         
         URLSession.shared.dataTask(with: request) { data, response, error in
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if status == 401 { AuthManager.shared.handleUnauthorized(response) }
             DispatchQueue.main.async {
                 isUploading = false
-                if let data = data {
-                    if let responseDict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                        if let url = responseDict["profile_picture_url"] as? String {
-                            authManager.currentUserProfilePicture = url
-                        }
+                if let error = error {
+                    inputImage = nil
+                    uploadErrorMessage = "Upload failed: \(error.localizedDescription)"
+                    return
+                }
+                guard (200..<300).contains(status) else {
+                    inputImage = nil // revert the preview to the current server picture
+                    var message = "Upload failed (HTTP \(status))."
+                    if status == 413 {
+                        message = "That image is too large. Please choose a smaller one."
+                    } else if let data = data,
+                              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                              let detail = json["detail"] as? String {
+                        message = "Upload failed: \(detail)"
                     }
+                    uploadErrorMessage = message
+                    return
+                }
+                if let data = data,
+                   let responseDict = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   let url = responseDict["profile_picture_url"] as? String {
+                    authManager.currentUserProfilePicture = url
+                } else {
+                    authManager.fetchMe()
                 }
             }
         }.resume()

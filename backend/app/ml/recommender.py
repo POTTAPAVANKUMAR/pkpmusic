@@ -47,9 +47,8 @@ def run_ml_pipeline():
             tfidf = TfidfVectorizer(token_pattern=r'(?u)\b\w+\b')
             tfidf_matrix = tfidf.fit_transform(df['text'])
         
-        # 4. Compute Cosine Similarity
-        cosine_sim = linear_kernel(tfidf_matrix, tfidf_matrix)
-        
+        # 4. Similarity is computed per user against only their seed songs (k x N),
+        #    instead of a full N x N matrix that would exhaust a Raspberry Pi's RAM.
         # Fast song_id -> index dictionary
         song_to_idx = {sid: i for i, sid in enumerate(df['song_id'])}
         
@@ -75,14 +74,9 @@ def run_ml_pipeline():
                 if len(unique_recent) >= 5:
                     break
                     
-            user_scores = pd.Series(0.0, index=df.index)
-            for sid in unique_recent:
-                idx = song_to_idx[sid]
-                sim_scores = pd.Series(cosine_sim[idx])
-                user_scores = user_scores + sim_scores
-                
-            # Average out
-            user_scores = user_scores / len(unique_recent)
+            seed_rows = [song_to_idx[sid] for sid in unique_recent]
+            sims = linear_kernel(tfidf_matrix[seed_rows], tfidf_matrix)
+            user_scores = pd.Series(sims.mean(axis=0), index=df.index)
             
             # Sort by score
             top_indices = user_scores.sort_values(ascending=False).index
@@ -91,9 +85,10 @@ def run_ml_pipeline():
             recommendations = []
             primary_artist = df.iloc[song_to_idx[unique_recent[0]]]['artist'] if unique_recent else "your favorites"
             
+            played_set = set(played_song_ids)
             for idx in top_indices:
                 rec_song_id = df.iloc[idx]['song_id']
-                if rec_song_id not in played_song_ids:
+                if rec_song_id not in played_set:
                     score = float(user_scores[idx])
                     if score > 0.05: # Threshold
                         recommendations.append({

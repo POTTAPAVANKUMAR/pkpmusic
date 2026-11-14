@@ -103,8 +103,7 @@ struct PlaylistDetailView: View {
 
                     ScrollView {
                         LazyVStack(spacing: 12) {
-                            ForEach(filteredItems.indices, id: \.self) { index in
-                                let item = filteredItems[index]
+                            ForEach(Array(filteredItems.enumerated()), id: \.offset) { index, item in
                                 HStack {
                                     SongRowView(song: item.song, isPlaying: audioManager.currentSong?.id == item.song.id)
                                         .onTapGesture {

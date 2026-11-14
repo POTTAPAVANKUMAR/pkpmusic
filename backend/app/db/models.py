@@ -1,6 +1,7 @@
 from sqlalchemy import Boolean, Column, ForeignKey, Integer, String, Float
 from sqlalchemy.orm import relationship
 from app.db.database import Base
+from app.core import config
 
 class User(Base):
     __tablename__ = "users"
@@ -15,6 +16,12 @@ class User(Base):
     profile_picture_url = Column(String, nullable=True)
 
     playlists = relationship("Playlist", back_populates="owner")
+
+    @property
+    def is_admin(self) -> bool:
+        if config.ADMIN_EMAILS:
+            return (self.email or "").lower() in config.ADMIN_EMAILS
+        return self.id == 1
 
 
 class Song(Base):
@@ -47,7 +54,12 @@ class Playlist(Base):
     owner_id = Column(Integer, ForeignKey("users.id"))
 
     owner = relationship("User", back_populates="playlists")
-    items = relationship("PlaylistItem", back_populates="playlist")
+    items = relationship(
+        "PlaylistItem",
+        back_populates="playlist",
+        order_by=lambda: [PlaylistItem.position, PlaylistItem.id],
+        cascade="all, delete-orphan",
+    )
 
 
 class PlaylistItem(Base):

@@ -1,5 +1,8 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 from typing import List, Optional
+import re
+
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 class SongBase(BaseModel):
     id: str # YouTube ID
@@ -40,8 +43,12 @@ class PlaylistItemBase(BaseModel):
     song_id: str
     position: int
 
-class PlaylistItemCreate(PlaylistItemBase):
-    pass
+class PlaylistItemCreate(BaseModel):
+    song_id: str = Field(min_length=1, max_length=64)
+    # Ignored by the server (items are always appended); kept for client compatibility.
+    position: Optional[int] = None
+    # Optional metadata so the server doesn't need a YouTube round-trip for unknown songs.
+    song: Optional[SongBase] = None
 
 class PlaylistItem(PlaylistItemBase):
     id: int
@@ -56,7 +63,16 @@ class PlaylistBase(BaseModel):
     description: Optional[str] = None
 
 class PlaylistCreate(PlaylistBase):
-    pass
+    name: str = Field(min_length=1, max_length=100)
+    description: Optional[str] = Field(default=None, max_length=500)
+
+    @field_validator("name")
+    @classmethod
+    def strip_name(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("Playlist name cannot be empty")
+        return v
 
 class Playlist(PlaylistBase):
     id: int
@@ -70,8 +86,10 @@ class HistoryBase(BaseModel):
     song_id: str
     played_at: str
 
-class HistoryCreate(HistoryBase):
-    pass
+class HistoryCreate(BaseModel):
+    song_id: str = Field(min_length=1, max_length=64)
+    played_at: Optional[str] = None
+    song: Optional[SongBase] = None
 
 class History(HistoryBase):
     id: int
@@ -85,7 +103,7 @@ class FavoriteBase(BaseModel):
     song_id: str
 
 class FavoriteCreate(FavoriteBase):
-    pass
+    song: Optional[SongBase] = None
 
 class Favorite(FavoriteBase):
     id: int
@@ -100,13 +118,31 @@ class UserBase(BaseModel):
     email: str
     profile_picture_url: Optional[str] = None
 
-class UserCreate(UserBase):
-    password: str
+class UserCreate(BaseModel):
+    username: str = Field(min_length=2, max_length=32)
+    email: str = Field(max_length=254)
+    password: str = Field(min_length=6, max_length=128)
+
+    @field_validator("username")
+    @classmethod
+    def clean_username(cls, v: str) -> str:
+        v = v.strip()
+        if len(v) < 2:
+            raise ValueError("Username must be at least 2 characters")
+        return v
+
+    @field_validator("email")
+    @classmethod
+    def clean_email(cls, v: str) -> str:
+        v = v.strip().lower()
+        if not _EMAIL_RE.match(v):
+            raise ValueError("Please enter a valid email address")
+        return v
 
 class User(UserBase):
     id: int
-    is_active: bool
-    playlists: List[Playlist] = []
+    is_active: Optional[bool] = True
+    is_admin: bool = False
 
     class Config:
         from_attributes = True
@@ -172,7 +208,7 @@ class ForgotPassword(BaseModel):
 class VerifyOTP(BaseModel):
     email: str
     otp: str
-    new_password: str
+    new_password: str = Field(min_length=6, max_length=128)
 
 class ProfilePictureUpdate(BaseModel):
     profile_picture_url: str

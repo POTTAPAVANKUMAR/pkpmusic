@@ -33,59 +33,81 @@ ingress:
 2. Edit the file using `sudo nano /etc/cloudflared/config.yml` (or use the `sudo tee` command from previous chats).
 3. Restart the tunnel: `sudo systemctl restart cloudflared`.
 
-## 2. Docker Services (docker-compose.yml)
+## 2. Configuration (`.env`)
 
-The backend is deployed using Docker Compose and contains three primary services:
+All secrets live in a `.env` file next to `docker-compose.yml` on the Pi. It is git-ignored and
+excluded from the rsync below, so it survives deploys. Start from the template:
 
-1. **api:** The FastAPI Python backend (Port `8000`)
-2. **db:** The PostgreSQL 15 database (Port `5432` internal)
-3. **pgadmin:** The web-based database management interface (Port `5050`)
+```bash
+cp .env.example .env
+python3 -c "import secrets; print(secrets.token_urlsafe(48))"   # paste as SECRET_KEY
+```
+
+| Variable | Purpose |
+| --- | --- |
+| `SECRET_KEY` | **Required.** Signs login tokens. Keep it stable; changing it signs everyone out. |
+| `POSTGRES_PASSWORD` | **Required.** For an existing database keep the password it was created with. |
+| `PGADMIN_PASSWORD` | **Required.** pgAdmin is reachable through the tunnel, so use a strong one. |
+| `ADMIN_EMAILS` | Comma-separated accounts allowed into Server Hub / File Explorer / ML admin. Empty means user id 1. |
+| `CORS_ORIGINS` | Optional browser origin allow-list (default `*`). |
+| `SMTP_*` | Optional. Without it, password-reset codes are only written to the API logs. |
+
+> **Upgrading from the previous version:** the old code had a hard-coded JWT secret. After you set
+> `SECRET_KEY`, every user signs in once more. All `/admin/*` endpoints now need an admin account's
+> token. Before this change they were open to anyone on the internet.
+
+## 3. Docker Services (docker-compose.yml)
+
+| Service | Port | Notes |
+| --- | --- | --- |
+| `api` | 8000 | FastAPI backend. Single worker by design (chat sockets and caches are in-process). Health check: `GET /health`. |
+| `db` | 5432 (internal) | PostgreSQL 15. The API waits for it to be healthy. |
+| `web` | 3001 | Angular web app, built from source inside Docker and served by nginx. |
+| `pgadmin` | 5050 | Database GUI. |
+| `dozzle` | 8888 | Container log viewer. |
 
 ### Deployment Commands
 
-**To deploy or update the server:**
 ```bash
-# From your laptop, sync the latest code to the Pi
-rsync -avz --exclude='__pycache__' --exclude='venv' --exclude='.env' backend docker-compose.yml pavankumarpotta@192.168.1.151:~/pkpmusic-backend/
+# From your laptop, sync code to the Pi (.env on the Pi is preserved)
+rsync -avz --exclude='__pycache__' --exclude='venv' --exclude='.env' --exclude='node_modules' \
+  --exclude='dist' --exclude='*.db' \
+  backend web docker-compose.yml .env.example pavankumarpotta@192.168.1.151:~/pkpmusic-backend/
 
-# Then, SSH into the Pi and restart the containers
-ssh pavankumarpotta@192.168.1.151 "cd ~/pkpmusic-backend && docker compose up --build -d"
+# On the Pi: rebuild and restart. --pull also picks up the latest yt-dlp,
+# which matters because YouTube changes break old versions every few weeks.
+ssh pavankumarpotta@192.168.1.151 "cd ~/pkpmusic-backend && docker compose build --pull && docker compose up -d"
 ```
 
-**To view live logs:**
+If tracks start failing with "This track is unavailable right now", rebuild the `api` image
+(`docker compose build --pull --no-cache api && docker compose up -d api`) to update yt-dlp.
+
+**Live logs:** `docker compose logs -f api`
+
+### Database migrations
+
+New columns and indexes are added automatically at API startup (`app/db/migrations.py`), so you
+no longer need manual `ALTER TABLE` commands after an upgrade.
+
+## 4. Database access
+
+- PostgreSQL runs in the `db` container. Connect from inside the Docker network with host `db`,
+  port `5432`, user/database from `.env`.
+- pgAdmin: `https://postgresql.pottapk.win`. Log in with `PGADMIN_EMAIL` / `PGADMIN_PASSWORD`
+  from `.env`, then add a server with host `db` and the Postgres credentials from `.env`.
+
+## 5. Running tests
+
 ```bash
-docker compose logs -f api
+cd backend
+python3.12 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
+.venv/bin/python -m pytest -q
 ```
 
-## 3. Database Credentials
+Tests use a temporary SQLite database and stub out YouTube, so they run offline.
 
-### PostgreSQL Database
-The primary database is running inside the Docker container `pkpmusic-backend-db-1`.
+## 6. Troubleshooting
 
-- **Host name:** `db` (when connecting from inside the Docker network)
-- **Port:** `5432`
-- **Database:** `musicapp`
-- **Username:** `pkpmusic`
-- **Password:** `password`
-
-### pgAdmin GUI
-The pgAdmin graphical interface is accessible via `https://postgresql.pottapk.win`.
-
-**Login Credentials:**
-- **Email:** `admin@pkpmusic.com`
-- **Password:** `admin`
-
-**Connecting pgAdmin to the database:**
-1. Log into pgAdmin.
-2. Add a new server.
-3. Under the **Connection** tab, use the PostgreSQL credentials listed above (`Host: db`, `Username: pkpmusic`, `Password: password`).
-
-## 4. Troubleshooting
-
-**If the API is returning 500 errors after a database change:**
-This usually happens if a new column was added to the SQLAlchemy models (like `otp_code` for forgot password), but the database schema wasn't migrated. 
-
-You can manually add columns to the running PostgreSQL database via SSH:
-```bash
-docker exec pkpmusic-backend-db-1 psql -U pkpmusic -d musicapp -c 'ALTER TABLE users ADD COLUMN IF NOT EXISTS otp_code VARCHAR; ALTER TABLE users ADD COLUMN IF NOT EXISTS otp_expires_at FLOAT;'
-```
+- **401 errors everywhere after deploy:** `SECRET_KEY` changed or isn't set. Sign in again.
+- **403 on Server Hub / AI Analytics:** your account isn't an admin. Add its email to `ADMIN_EMAILS`.
+- **API unhealthy:** `docker compose ps` and `curl localhost:8000/health` (reports DB connectivity).

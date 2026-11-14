@@ -29,7 +29,16 @@ import {
   providedIn: 'root'
 })
 export class ApiService {
-  public baseUrl = 'https://pkpmusic.pottapk.win';
+  // Override for local development with localStorage.setItem('pkp_api_base', 'http://localhost:8000')
+  public baseUrl = ApiService.resolveBaseUrl();
+
+  private static resolveBaseUrl(): string {
+    try {
+      const override = localStorage.getItem('pkp_api_base');
+      if (override && /^https?:\/\//.test(override)) return override.replace(/\/+$/, '');
+    } catch {}
+    return 'https://pkpmusic.pottapk.win';
+  }
 
   constructor(private http: HttpClient) {}
 
@@ -60,30 +69,19 @@ export class ApiService {
     return this.http.post(`${this.baseUrl}/auth/verify-otp`, { email, otp, new_password });
   }
 
-  getMe(): Observable<User | null> {
-    return this.http.get<User>(`${this.baseUrl}/auth/me`, { headers: this.getAuthHeaders() }).pipe(
-      catchError(() => of(null))
-    );
+  getMe(): Observable<User> {
+    return this.http.get<User>(`${this.baseUrl}/auth/me`, { headers: this.getAuthHeaders() });
   }
 
   // --- USER DASHBOARD (PERSONALIZED FOR LOGGED-IN USER) ---
-  getDashboard(): Observable<DashboardSection[]> {
-    return this.http.get<DashboardSection[]>(`${this.baseUrl}/dashboard/`, { headers: this.getAuthHeaders() }).pipe(
-      catchError(err => {
-        console.error('Error fetching user dashboard:', err);
-        return of([]);
-      })
-    );
+  getDashboard(refresh = false): Observable<DashboardSection[]> {
+    const params = refresh ? new HttpParams().set('refresh', 'true') : undefined;
+    return this.http.get<DashboardSection[]>(`${this.baseUrl}/dashboard/`, { params, headers: this.getAuthHeaders() });
   }
 
   // --- GLOBAL EXPLORE ---
   getExplore(): Observable<DashboardSection[]> {
-    return this.http.get<DashboardSection[]>(`${this.baseUrl}/dashboard/explore/`, { headers: this.getAuthHeaders() }).pipe(
-      catchError(err => {
-        console.error('Error fetching explore:', err);
-        return of([]);
-      })
-    );
+    return this.http.get<DashboardSection[]>(`${this.baseUrl}/dashboard/explore/`, { headers: this.getAuthHeaders() });
   }
 
   getMoodPlaylists(params: string): Observable<DashboardItem[]> {
@@ -103,8 +101,22 @@ export class ApiService {
     );
   }
 
-  addFavorite(songId: string): Observable<any> {
-    return this.http.post(`${this.baseUrl}/favorites/`, { song_id: songId }, { headers: this.getAuthHeaders() });
+  /** Toggles the song in Liked Songs. Sending metadata saves the server a YouTube lookup. */
+  addFavorite(song: Song | string): Observable<any> {
+    const body = typeof song === 'string' ? { song_id: song } : { song_id: song.id, song: this.songPayload(song) };
+    return this.http.post(`${this.baseUrl}/favorites/`, body, { headers: this.getAuthHeaders() });
+  }
+
+  private songPayload(song: Song) {
+    return {
+      id: song.id,
+      title: song.title,
+      artist: song.artist || 'Unknown Artist',
+      album: song.album || null,
+      album_id: song.album_id || null,
+      duration_ms: song.duration_ms || null,
+      cover_art_url: song.cover_art_url || null
+    };
   }
 
   // --- USER PLAYLISTS (LIBRARY) ---
@@ -125,8 +137,8 @@ export class ApiService {
     return this.http.delete(`${this.baseUrl}/playlists/${playlistId}`, { headers: this.getAuthHeaders() });
   }
 
-  addSongToPlaylist(playlistId: number, songId: string): Observable<any> {
-    return this.http.post(`${this.baseUrl}/playlists/${playlistId}/items`, { song_id: songId, position: 0 }, { headers: this.getAuthHeaders() });
+  addSongToPlaylist(playlistId: number, song: Song): Observable<any> {
+    return this.http.post(`${this.baseUrl}/playlists/${playlistId}/items`, { song_id: song.id, song: this.songPayload(song) }, { headers: this.getAuthHeaders() });
   }
 
   removeSongFromPlaylist(playlistId: number, songId: string): Observable<any> {
@@ -144,9 +156,9 @@ export class ApiService {
     );
   }
 
-  recordHistory(songId: string): Observable<any> {
+  recordHistory(song: Song): Observable<any> {
     const timestamp = new Date().toISOString();
-    return this.http.post(`${this.baseUrl}/history/`, { song_id: songId, played_at: timestamp }, { headers: this.getAuthHeaders() });
+    return this.http.post(`${this.baseUrl}/history/`, { song_id: song.id, played_at: timestamp, song: this.songPayload(song) }, { headers: this.getAuthHeaders() });
   }
 
   // --- BOOKMARKS ---
@@ -204,11 +216,16 @@ export class ApiService {
 
   // --- STREAMING & DOWNLOADS ---
   getStreamUrl(videoId: string, quality: string = 'auto'): string {
-    return `${this.baseUrl}/stream/yt/${videoId}?quality=${quality}&proxy=true`;
+    return `${this.baseUrl}/stream/yt/${encodeURIComponent(videoId)}?quality=${encodeURIComponent(quality)}`;
+  }
+
+  /** Fire-and-forget: ask the server to resolve the next track's stream ahead of time. */
+  prefetchStream(videoId: string): void {
+    this.http.get(`${this.baseUrl}/stream/yt/${encodeURIComponent(videoId)}/prefetch`).subscribe({ error: () => {} });
   }
 
   downloadAudioBlob(videoId: string): Observable<Blob> {
-    return this.http.get(`${this.baseUrl}/stream/yt/${videoId}?proxy=true`, { responseType: 'blob' });
+    return this.http.get(`${this.baseUrl}/stream/yt/${encodeURIComponent(videoId)}`, { responseType: 'blob' });
   }
 
   // --- LYRICS ---
@@ -315,6 +332,10 @@ export class ApiService {
 
   acceptFriendRequest(friendId: number): Observable<Friendship> {
     return this.http.post<Friendship>(`${this.baseUrl}/social/accept`, { friend_id: friendId }, { headers: this.getAuthHeaders() });
+  }
+
+  declineFriendRequest(friendId: number): Observable<any> {
+    return this.http.post(`${this.baseUrl}/social/decline`, { friend_id: friendId }, { headers: this.getAuthHeaders() });
   }
 
   getChatHistory(friendId: number): Observable<ChatMessage[]> {

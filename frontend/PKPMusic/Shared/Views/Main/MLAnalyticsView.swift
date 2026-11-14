@@ -5,6 +5,7 @@ struct MLAnalyticsView: View {
     @State private var runs: [MLJobRun] = []
     @State private var isTriggering = false
     @State private var isLoading = true
+    @State private var accessDenied = false
     
     var body: some View {
         ZStack {
@@ -28,10 +29,10 @@ struct MLAnalyticsView: View {
                         }
                         .frame(maxWidth: .infinity)
                         .padding()
-                        .background(
+                        .background {
                             LinearGradient(colors: [.purple, .blue], startPoint: .leading, endPoint: .trailing)
                                 .opacity(isTriggering ? 0.6 : 1.0)
-                        )
+                        }
                         .foregroundColor(.white)
                         .cornerRadius(16)
                         .shadow(color: .purple.opacity(0.4), radius: 12, x: 0, y: 6)
@@ -39,10 +40,16 @@ struct MLAnalyticsView: View {
                     }
                     .padding(.horizontal)
                     .padding(.top, 8)
-                    .disabled(isTriggering || runs.first?.status == "Running")
+                    .disabled(isTriggering || accessDenied || runs.first?.status == "Running")
                     
                     // ── Content ───────────────────────────────────────────────
-                    if isLoading {
+                    if accessDenied {
+                        AdminAccessRequiredView(onRetry: {
+                            isLoading = true
+                            loadData()
+                        })
+                        .padding(.top, 20)
+                    } else if isLoading {
                         ProgressView("Loading Analytics...")
                             .padding(.top, 40)
                             .foregroundColor(.white)
@@ -168,7 +175,8 @@ struct MLAnalyticsView: View {
     }
     
     private func loadData() {
-        NetworkManager.shared.fetchMLMetrics { fetchedRuns in
+        NetworkManager.shared.fetchMLMetrics { fetchedRuns, denied in
+            self.accessDenied = denied
             self.runs = fetchedRuns
             self.isLoading = false
         }

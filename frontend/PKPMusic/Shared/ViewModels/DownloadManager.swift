@@ -10,9 +10,6 @@ class DownloadManager: NSObject, ObservableObject {
     private var urlSession: URLSession!
     private let fileManager = FileManager.default
     
-    // In-memory mapping of task to song ID
-    private var downloadTasks: [Int: String] = [:]
-    
     private let downloadsKey = "offline_songs.json"
     
     override init() {
@@ -60,12 +57,12 @@ class DownloadManager: NSObject, ObservableObject {
         
         guard let url = NetworkManager.shared.getStreamURL(for: song.id) else { return }
         var request = URLRequest(url: url)
-        if let token = AuthManager.shared.token {
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        }
+        AuthManager.shared.authorize(&request)
         
         let task = urlSession.downloadTask(with: request)
-        downloadTasks[task.taskIdentifier] = song.id
+        // The song id travels with the task itself: no shared dictionary touched from the
+        // delegate queue, and it survives app relaunches of the background session.
+        task.taskDescription = song.id
         
         // Temporarily store song metadata in memory until download completes
         UserDefaults.standard.set(try? JSONEncoder().encode(song), forKey: "pending_song_\(song.id)")
@@ -78,8 +75,9 @@ class DownloadManager: NSObject, ObservableObject {
     }
     
     func removeDownload(songId: String) {
-        let url = getLocalFileURL(for: songId)
-        try? fileManager.removeItem(at: url)
+        while let url = localURL(for: songId) { // .m4a and legacy .mp3
+            guard (try? fileManager.removeItem(at: url)) != nil else { break }
+        }
         
         DispatchQueue.main.async {
             self.downloadedSongs.removeAll { $0.id == songId }
@@ -89,8 +87,9 @@ class DownloadManager: NSObject, ObservableObject {
     
     func removeAllDownloads() {
         for song in downloadedSongs {
-            let url = getLocalFileURL(for: song.id)
-            try? fileManager.removeItem(at: url)
+            while let url = localURL(for: song.id) {
+                guard (try? fileManager.removeItem(at: url)) != nil else { break }
+            }
         }
         
         DispatchQueue.main.async {
@@ -119,17 +118,29 @@ class DownloadManager: NSObject, ObservableObject {
 
 extension DownloadManager: URLSessionDownloadDelegate {
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
-        guard let songId = downloadTasks[downloadTask.taskIdentifier] else { return }
-        
-        let progress = Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)
+        guard let songId = downloadTask.taskDescription else { return }
+        // Size is unknown (-1) for chunked/proxied responses; show indeterminate progress.
+        guard totalBytesExpectedToWrite > 0 else { return }
+        let progress = min(1.0, Double(totalBytesWritten) / Double(totalBytesExpectedToWrite))
         DispatchQueue.main.async {
             self.activeDownloads[songId] = max(0.01, progress)
         }
     }
     
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
-        guard let songId = downloadTasks[downloadTask.taskIdentifier] else { return }
+        guard let songId = downloadTask.taskDescription else { return }
         let destinationURL = getLocalFileURL(for: songId)
+        
+        // Don't save an error page (401/404/500 JSON) as an .m4a — it would be "downloaded" but unplayable.
+        if let http = downloadTask.response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            print("Download failed for \(songId): HTTP \(http.statusCode)")
+            if http.statusCode == 401 { AuthManager.shared.handleUnauthorized(http) }
+            DispatchQueue.main.async {
+                self.activeDownloads.removeValue(forKey: songId)
+                UserDefaults.standard.removeObject(forKey: "pending_song_\(songId)")
+            }
+            return
+        }
         
         // Move the temp file to documents
         try? fileManager.removeItem(at: destinationURL) // Remove if exists
@@ -148,6 +159,8 @@ extension DownloadManager: URLSessionDownloadDelegate {
                     self.activeDownloads.removeValue(forKey: songId)
                     UserDefaults.standard.removeObject(forKey: "pending_song_\(songId)")
                 }
+            } else {
+                DispatchQueue.main.async { self.activeDownloads.removeValue(forKey: songId) }
             }
         } catch {
             print("Error moving downloaded file: \(error)")
@@ -158,12 +171,11 @@ extension DownloadManager: URLSessionDownloadDelegate {
     }
     
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        if let error = error, let songId = downloadTasks[task.taskIdentifier] {
+        if let error = error, let songId = task.taskDescription {
             print("Download failed for \(songId): \(error)")
             DispatchQueue.main.async {
                 self.activeDownloads.removeValue(forKey: songId)
             }
         }
-        downloadTasks.removeValue(forKey: task.taskIdentifier)
     }
 }

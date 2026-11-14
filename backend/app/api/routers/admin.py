@@ -6,8 +6,10 @@ from app.db.database import get_db
 from app.crud import crud
 from app.ml.recommender import run_ml_pipeline
 from app.services import server_manager
+from app.core import security as auth
 
-router = APIRouter(prefix="/admin", tags=["admin"])
+# Every admin endpoint controls the host (Docker, filesystem, jobs): require an admin user.
+router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(auth.get_current_admin)])
 
 class MLJobRunResponse(BaseModel):
     id: int

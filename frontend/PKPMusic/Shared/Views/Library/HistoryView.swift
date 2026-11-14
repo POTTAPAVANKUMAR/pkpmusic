@@ -135,8 +135,7 @@ struct HistoryView: View {
                     } else {
                         ScrollView {
                             LazyVStack(spacing: 10) {
-                                ForEach(filteredSongs.indices, id: \.self) { index in
-                                    let song = filteredSongs[index]
+                                ForEach(Array(filteredSongs.enumerated()), id: \.offset) { index, song in
                                     SongRowView(song: song, isPlaying: audioManager.currentSong?.id == song.id)
                                         .onTapGesture {
                                             audioManager.play(song: song, in: filteredSongs, at: index)

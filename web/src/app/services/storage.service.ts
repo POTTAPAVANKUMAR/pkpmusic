@@ -1,4 +1,4 @@
-import { Injectable, signal } from '@angular/core';
+import { Injectable, signal, computed } from '@angular/core';
 import { Song, UserPlaylist } from '../models/music.model';
 import { ApiService } from './api.service';
 
@@ -15,11 +15,19 @@ export class StorageService {
   customPlaylists = signal<UserPlaylist[]>([]);
   history = signal<Song[]>([]);
   downloads = signal<Song[]>([]);
+  /** O(1) lookups for the heart icons rendered on every row. */
+  private likedIds = computed(() => new Set(this.likedSongs().map(s => s.id)));
+  downloadedIds = computed(() => new Set(this.downloads().map(s => s.id)));
+  /** Unique recently played songs, newest first (history contains repeats). */
+  recentUnique = computed(() => {
+    const seen = new Set<string>();
+    return this.history().filter(s => s && !seen.has(s.id) && seen.add(s.id));
+  });
 
   constructor(private api: ApiService) {
     this.initDB().then(() => {
       this.refreshDownloads();
-    });
+    }).catch(e => console.warn('IndexedDB unavailable; offline downloads disabled.', e));
   }
 
   // --- SYNC WITH USER BACKEND DATABASE ---
@@ -31,8 +39,14 @@ export class StorageService {
 
   loadFavorites() {
     this.api.getFavorites().subscribe(songs => {
-      this.likedSongs.set(songs);
+      this.likedSongs.set(songs.filter(Boolean));
     });
+  }
+
+  clearUserData() {
+    this.likedSongs.set([]);
+    this.customPlaylists.set([]);
+    this.history.set([]);
   }
 
   loadPlaylists() {
@@ -43,7 +57,7 @@ export class StorageService {
 
   loadHistory() {
     this.api.getHistory().subscribe(hist => {
-      this.history.set(hist);
+      this.history.set(hist.filter(Boolean));
     });
   }
 
@@ -79,20 +93,28 @@ export class StorageService {
     } else {
       this.likedSongs.set([song, ...this.likedSongs()]);
     }
-    this.api.addFavorite(song.id).subscribe({
+    this.api.addFavorite(song).subscribe({
       next: () => this.loadFavorites(),
       error: () => this.loadFavorites()
     });
   }
 
   isSongLiked(songId: string): boolean {
-    return this.likedSongs().some(f => f.id === songId);
+    return this.likedIds().has(songId);
+  }
+
+  isDownloaded(songId: string): boolean {
+    return this.downloadedIds().has(songId);
   }
 
   // --- CUSTOM PLAYLISTS ---
-  createPlaylist(name: string, description: string = ''): void {
-    this.api.createPlaylist(name, description).subscribe(() => {
-      this.loadPlaylists();
+  createPlaylist(name: string, description: string = '', onCreated?: (pl: UserPlaylist) => void): void {
+    this.api.createPlaylist(name, description).subscribe({
+      next: (pl) => {
+        this.loadPlaylists();
+        onCreated?.(pl);
+      },
+      error: () => this.loadPlaylists()
     });
   }
 
@@ -105,6 +127,10 @@ export class StorageService {
   }
 
   removeSongFromPlaylist(playlistId: number, songId: string): void {
+    // Optimistic update so the row disappears immediately.
+    this.customPlaylists.set(this.customPlaylists().map(p =>
+      p.id === playlistId ? { ...p, items: (p.items || []).filter(i => i.song_id !== songId) } : p
+    ));
     this.api.removeSongFromPlaylist(playlistId, songId).subscribe({
       next: () => this.loadPlaylists(),
       error: () => this.loadPlaylists()
@@ -118,7 +144,7 @@ export class StorageService {
     this.history.set([song, ...cur]);
 
     // Record on backend for the user
-    this.api.recordHistory(song.id).subscribe({
+    this.api.recordHistory(song).subscribe({
       next: () => {},
       error: (err) => console.warn('Error recording history to server:', err)
     });
@@ -140,15 +166,21 @@ export class StorageService {
   }
 
   async refreshDownloads(): Promise<void> {
-    const db = await this.initDB();
-    const tx = db.transaction('offline_songs', 'readonly');
-    const req = tx.objectStore('offline_songs').getAll();
-    req.onsuccess = () => {
-      this.downloads.set(req.result || []);
-    };
+    try {
+      const db = await this.initDB();
+      const tx = db.transaction('offline_songs', 'readonly');
+      const req = tx.objectStore('offline_songs').getAll();
+      req.onsuccess = () => {
+        this.downloads.set(req.result || []);
+      };
+    } catch (e) {
+      console.warn('Offline storage unavailable:', e);
+    }
   }
 
   async getOfflineAudioBlob(songId: string): Promise<Blob | null> {
+    // Skip the IndexedDB round-trip entirely for songs we know aren't downloaded.
+    if (!this.downloadedIds().has(songId)) return null;
     const db = await this.initDB();
     return new Promise((resolve, reject) => {
       const tx = db.transaction('audio_blobs', 'readonly');

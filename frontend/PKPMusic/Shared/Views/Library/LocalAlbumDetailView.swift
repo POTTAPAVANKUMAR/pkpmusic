@@ -129,8 +129,7 @@ struct LocalAlbumDetailView: View {
                     // Songs
                     if !filteredSongs.isEmpty {
                         LazyVStack(spacing: 12) {
-                            ForEach(filteredSongs.indices, id: \.self) { index in
-                                let song = filteredSongs[index]
+                            ForEach(Array(filteredSongs.enumerated()), id: \.offset) { index, song in
                                 SongRowView(song: song, isPlaying: audioManager.currentSong?.id == song.id)
                                     .onTapGesture {
                                         audioManager.play(song: song, in: filteredSongs, at: index)
@@ -283,8 +282,7 @@ struct LocalArtistDetailView: View {
                     // Songs
                     if !filteredSongs.isEmpty {
                         LazyVStack(spacing: 12) {
-                            ForEach(filteredSongs.indices, id: \.self) { index in
-                                let song = filteredSongs[index]
+                            ForEach(Array(filteredSongs.enumerated()), id: \.offset) { index, song in
                                 SongRowView(song: song, isPlaying: audioManager.currentSong?.id == song.id)
                                     .onTapGesture {
                                         audioManager.play(song: song, in: filteredSongs, at: index)

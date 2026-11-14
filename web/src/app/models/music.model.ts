@@ -5,6 +5,7 @@ export interface User {
   name?: string;
   profile_picture_url?: string;
   is_active?: boolean;
+  is_admin?: boolean;
 }
 
 export interface AuthResponse {

@@ -1,23 +1,23 @@
 from sqlalchemy import create_engine
-from sqlalchemy.ext.declarative import declarative_base
-from sqlalchemy.orm import sessionmaker
-import os
-from dotenv import load_dotenv
+from sqlalchemy.orm import declarative_base, sessionmaker
 
-load_dotenv()
+from app.core.config import DATABASE_URL
 
-# Use SQLite for local development if Postgres is not available, but Postgres is preferred
-SQLALCHEMY_DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./musicapp.db")
+SQLALCHEMY_DATABASE_URL = DATABASE_URL
+_is_sqlite = SQLALCHEMY_DATABASE_URL.startswith("sqlite")
 
-# If using SQLite, we need connect_args={"check_same_thread": False}
-connect_args = {"check_same_thread": False} if SQLALCHEMY_DATABASE_URL.startswith("sqlite") else {}
+engine_kwargs = {"pool_pre_ping": True}
+if _is_sqlite:
+    engine_kwargs["connect_args"] = {"check_same_thread": False}
+else:
+    # Keep a warm pool; recycle connections so idle ones dropped by Postgres don't error.
+    engine_kwargs.update(pool_size=10, max_overflow=20, pool_recycle=1800)
 
-engine = create_engine(
-    SQLALCHEMY_DATABASE_URL, connect_args=connect_args
-)
+engine = create_engine(SQLALCHEMY_DATABASE_URL, **engine_kwargs)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 Base = declarative_base()
+
 
 def get_db():
     db = SessionLocal()

@@ -80,9 +80,10 @@ struct ChatDetailView: View {
                         .foregroundColor(.white)
                     
                     Button(action: {
-                        guard !messageText.isEmpty else { return }
+                        guard !messageText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
                         chatManager.sendMessage(receiverId: friend.id, content: messageText, messageType: "text")
-                        messageText = ""
+                        // Keep the draft if it was rejected locally (too long / not connected).
+                        if chatManager.lastError == nil { messageText = "" }
                     }) {
                         Image(systemName: "paperplane.fill")
                             .font(.title2)
@@ -98,6 +99,14 @@ struct ChatDetailView: View {
                 WebAnimationView()
                     .allowsHitTesting(false)
             }
+        }
+        .alert("Chat", isPresented: Binding(
+            get: { chatManager.lastError != nil },
+            set: { if !$0 { chatManager.lastError = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(chatManager.lastError ?? "")
         }
         .navigationTitle(friend.username)
         .navigationBarTitleDisplayMode(.inline)

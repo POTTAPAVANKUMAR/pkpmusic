@@ -20,8 +20,7 @@ struct RelatedSongsView: View {
             } else if !relatedSongs.isEmpty {
                 ScrollView {
                     LazyVStack(spacing: 12) {
-                        ForEach(relatedSongs.indices, id: \.self) { index in
-                            let song = relatedSongs[index]
+                        ForEach(Array(relatedSongs.enumerated()), id: \.offset) { index, song in
                             SongRowView(song: song, isPlaying: audioManager.currentSong?.id == song.id)
                                 .onTapGesture {
                                     audioManager.play(song: song, in: relatedSongs, at: index)

@@ -84,6 +84,17 @@ struct ChatListView: View {
                                             .foregroundColor(.white)
                                         Spacer()
                                         Button(action: {
+                                            chatManager.declineRequest(friendId: req.friend.id, token: authManager.token ?? "")
+                                        }) {
+                                            Text("Decline")
+                                                .font(.caption)
+                                                .padding(6)
+                                                .background(Color.white.opacity(0.15))
+                                                .foregroundColor(.white)
+                                                .cornerRadius(6)
+                                        }
+                                        .buttonStyle(.borderless)
+                                        Button(action: {
                                             chatManager.acceptRequest(friendId: req.friend.id, token: authManager.token ?? "")
                                         }) {
                                             Text("Accept")
@@ -93,6 +104,7 @@ struct ChatListView: View {
                                                 .foregroundColor(.white)
                                                 .cornerRadius(6)
                                         }
+                                        .buttonStyle(.borderless)
                                     }
                                     .padding(.horizontal)
                                 }

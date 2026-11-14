@@ -1,3 +1,6 @@
+// ThemeManager drives iOS UIKit appearance (UITabBar) and uses the iOS-only Color(hex:)
+// helper from Theme.swift; it is not used by the watch app.
+#if os(iOS)
 import SwiftUI
 
 enum AppTheme: String, CaseIterable, Identifiable, Codable {
@@ -146,3 +149,4 @@ class ThemeManager: ObservableObject {
         }
     }
 }
+#endif
