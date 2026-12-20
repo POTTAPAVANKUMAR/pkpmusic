@@ -1,0 +1,229 @@
+name: Build Unsigned iOS IPA & Update AltStore Source
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "frontend/**"
+      - ".github/workflows/build-ios-ipa.yml"
+  workflow_dispatch:
+    inputs:
+      release_notes:
+        description: "Release notes shown in AltStore"
+        required: false
+        default: "Automated iOS build from GitHub Actions."
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-ios-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-ipa:
+    name: Build Unsigned PKPMusic.ipa
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Build unsigned Release app (device arm64)
+        env:
+          BUILD_DIR: ${{ runner.temp }}/pkpmusic-build
+          DERIVED_DATA: ${{ runner.temp }}/pkpmusic-derived
+        run: |
+          set -euo pipefail
+          rm -rf "$BUILD_DIR" "$DERIVED_DATA"
+
+          xcodebuild \
+            -project frontend/PKPMusic.xcodeproj \
+            -target PKPMusic \
+            -configuration Release \
+            -sdk iphoneos \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=NO \
+            -derivedDataPath "$DERIVED_DATA" \
+            CONFIGURATION_BUILD_DIR="$BUILD_DIR" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            build
+
+          APP_PATH="$BUILD_DIR/PKPMusic.app"
+          test -d "$APP_PATH" || { echo "Missing $APP_PATH"; exit 1; }
+          ls -la "$APP_PATH"
+          if [ -d "$APP_PATH/PlugIns" ]; then
+            echo "Embedded extensions:"
+            ls -la "$APP_PATH/PlugIns"
+          fi
+
+      - name: Stamp build number and package unsigned IPA
+        id: pkg
+        env:
+          BUILD_DIR: ${{ runner.temp }}/pkpmusic-build
+          STAGE_DIR: ${{ runner.temp }}/pkpmusic-ipa
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          APP_SRC="$BUILD_DIR/PKPMusic.app"
+          rm -rf "$STAGE_DIR"
+          mkdir -p "$STAGE_DIR/Payload"
+          cp -R "$APP_SRC" "$STAGE_DIR/Payload/PKPMusic.app"
+
+          APP_PLIST="$STAGE_DIR/Payload/PKPMusic.app/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_NUMBER" "$APP_PLIST"
+
+          # Keep embedded extension build numbers aligned with the host app
+          if [ -d "$STAGE_DIR/Payload/PKPMusic.app/PlugIns" ]; then
+            for ext_plist in "$STAGE_DIR"/Payload/PKPMusic.app/PlugIns/*.appex/Info.plist; do
+              [ -f "$ext_plist" ] || continue
+              /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_NUMBER" "$ext_plist"
+            done
+          fi
+
+          VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP_PLIST")
+          MIN_OS=$(/usr/libexec/PlistBuddy -c "Print :MinimumOSVersion" "$APP_PLIST" 2>/dev/null || echo "17.0")
+          BUNDLE_ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP_PLIST")
+
+          (cd "$STAGE_DIR" && zip -qry PKPMusic.ipa Payload)
+
+          IPA_PATH="$STAGE_DIR/PKPMusic.ipa"
+          IPA_SIZE=$(stat -f%z "$IPA_PATH")
+          RELEASE_TAG="ios-v${VERSION}-b${BUILD_NUMBER}"
+          RELEASE_DATE=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+
+          echo "ipa_path=$IPA_PATH" >> "$GITHUB_OUTPUT"
+          echo "ipa_size=$IPA_SIZE" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "build_version=$BUILD_NUMBER" >> "$GITHUB_OUTPUT"
+          echo "min_os=$MIN_OS" >> "$GITHUB_OUTPUT"
+          echo "bundle_id=$BUNDLE_ID" >> "$GITHUB_OUTPUT"
+          echo "release_tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+          echo "release_date=$RELEASE_DATE" >> "$GITHUB_OUTPUT"
+
+          echo "Packaged $RELEASE_TAG ($BUNDLE_ID, min iOS $MIN_OS, ${IPA_SIZE} bytes)"
+
+      - name: Upload IPA workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PKPMusic-unsigned-ipa
+          path: ${{ steps.pkg.outputs.ipa_path }}
+          retention-days: 30
+
+      - name: Publish GitHub Release with PKPMusic.ipa
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.pkg.outputs.release_tag }}
+          IPA_PATH: ${{ steps.pkg.outputs.ipa_path }}
+          VERSION: ${{ steps.pkg.outputs.version }}
+          BUILD_VERSION: ${{ steps.pkg.outputs.build_version }}
+          INPUT_NOTES: ${{ github.event.inputs.release_notes }}
+        run: |
+          set -euo pipefail
+          COMMIT_MSG=$(git log -1 --pretty=%s)
+          NOTES="${INPUT_NOTES:-$COMMIT_MSG}"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$IPA_PATH" --clobber
+          else
+            gh release create "$TAG" "$IPA_PATH" \
+              --title "PKPMusic iOS v${VERSION} (build ${BUILD_VERSION})" \
+              --notes "$NOTES" \
+              --latest=false
+          fi
+
+      - name: Update altstore/source.json and push to main
+        if: github.ref == 'refs/heads/main'
+        env:
+          REPO: ${{ github.repository }}
+          TAG: ${{ steps.pkg.outputs.release_tag }}
+          VERSION: ${{ steps.pkg.outputs.version }}
+          BUILD_VERSION: ${{ steps.pkg.outputs.build_version }}
+          MIN_OS: ${{ steps.pkg.outputs.min_os }}
+          BUNDLE_ID: ${{ steps.pkg.outputs.bundle_id }}
+          RELEASE_DATE: ${{ steps.pkg.outputs.release_date }}
+          IPA_PATH: ${{ steps.pkg.outputs.ipa_path }}
+          IPA_SIZE: ${{ steps.pkg.outputs.ipa_size }}
+          INPUT_NOTES: ${{ github.event.inputs.release_notes }}
+        run: |
+          set -euo pipefail
+          COMMIT_MSG=$(git log -1 --pretty=%s)
+          export NOTES="${INPUT_NOTES:-$COMMIT_MSG}"
+
+          python3 - <<'PY'
+          import json
+          import os
+          import plistlib
+          import zipfile
+          from pathlib import Path
+
+          source_path = Path("altstore/source.json")
+          source = json.loads(source_path.read_text(encoding="utf-8"))
+
+          ipa_path = os.environ["IPA_PATH"]
+          privacy = {}
+          with zipfile.ZipFile(ipa_path, "r") as zf:
+              for name in zf.namelist():
+                  parts = name.split("/")
+                  is_app_plist = len(parts) == 3 and parts[0] == "Payload" and parts[1].endswith(".app") and parts[2] == "Info.plist"
+                  is_ext_plist = len(parts) == 5 and parts[0] == "Payload" and parts[2] == "PlugIns" and parts[3].endswith(".appex") and parts[4] == "Info.plist"
+                  if is_app_plist or is_ext_plist:
+                      plist = plistlib.loads(zf.read(name))
+                      for k, v in plist.items():
+                          if k.endswith("UsageDescription") and isinstance(v, str):
+                              privacy[k] = v
+
+          repo = os.environ["REPO"]
+          tag = os.environ["TAG"]
+          download_url = f"https://github.com/{repo}/releases/download/{tag}/PKPMusic.ipa"
+
+          entry = {
+              "version": os.environ["VERSION"],
+              "buildVersion": os.environ["BUILD_VERSION"],
+              "date": os.environ["RELEASE_DATE"],
+              "localizedDescription": os.environ["NOTES"],
+              "downloadURL": download_url,
+              "size": int(os.environ["IPA_SIZE"]),
+              "minOSVersion": os.environ["MIN_OS"],
+          }
+
+          bundle_id = os.environ["BUNDLE_ID"]
+          app = next((a for a in source["apps"] if a.get("bundleIdentifier") == bundle_id), source["apps"][0])
+          app["bundleIdentifier"] = bundle_id
+          app["appPermissions"] = {
+              "entitlements": [],
+              "privacy": dict(sorted(privacy.items())),
+          }
+
+          existing = [
+              v for v in app.get("versions", [])
+              if not (v.get("version") == entry["version"] and str(v.get("buildVersion")) == str(entry["buildVersion"]))
+          ]
+          app["versions"] = [entry] + existing[:9]
+
+          source_path.write_text(json.dumps(source, indent=2) + "\n", encoding="utf-8")
+          PY
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if git diff --quiet altstore/source.json; then
+            echo "altstore/source.json unchanged."
+            exit 0
+          fi
+
+          git add altstore/source.json
+          git commit -m "Update AltStore source to ${TAG} [skip ci]"
+          git pull --rebase origin main
+          git push origin HEAD:main

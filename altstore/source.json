@@ -1,0 +1,30 @@
+{
+  "name": "PKPMusic Source",
+  "subtitle": "Automated iOS builds for PKPMusic",
+  "description": "Personal AltStore Classic source for PKPMusic. Versions are built automatically by GitHub Actions and published to GitHub Releases.",
+  "iconURL": "https://raw.githubusercontent.com/POTTAPAVANKUMAR/pkpmusic/main/frontend/PKPMusic/Shared/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
+  "website": "https://github.com/POTTAPAVANKUMAR/pkpmusic",
+  "tintColor": "#EF4444",
+  "nsfw": false,
+  "featuredApps": [
+    "com.pottapavankumar.PKPMusic"
+  ],
+  "apps": [
+    {
+      "name": "PKPMusic",
+      "bundleIdentifier": "com.pottapavankumar.PKPMusic",
+      "developerName": "Pavan Kumar Potta",
+      "subtitle": "Self-hosted music streaming client",
+      "localizedDescription": "PKPMusic iOS client connected to your self-hosted backend.",
+      "iconURL": "https://raw.githubusercontent.com/POTTAPAVANKUMAR/pkpmusic/main/frontend/PKPMusic/Shared/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
+      "tintColor": "#EF4444",
+      "category": "entertainment",
+      "versions": [],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {}
+      }
+    }
+  ],
+  "news": []
+}
