@@ -19,7 +19,17 @@
       "iconURL": "https://raw.githubusercontent.com/POTTAPAVANKUMAR/pkpmusic/main/frontend/PKPMusic/Shared/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
       "tintColor": "#EF4444",
       "category": "entertainment",
-      "versions": [],
+      "versions": [
+        {
+          "version": "1.0",
+          "buildVersion": "2",
+          "date": "2026-12-20T23:55:11Z",
+          "localizedDescription": "Use SYMROOT/OBJROOT instead of -derivedDataPath with xcodebuild -target",
+          "downloadURL": "https://github.com/POTTAPAVANKUMAR/pkpmusic/releases/download/ios-v1.0-b2/PKPMusic.ipa",
+          "size": 4310863,
+          "minOSVersion": "17.0"
+        }
+      ],
       "appPermissions": {
         "entitlements": [],
         "privacy": {}
