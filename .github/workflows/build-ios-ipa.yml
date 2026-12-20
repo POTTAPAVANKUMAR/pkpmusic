@@ -38,10 +38,11 @@ jobs:
       - name: Build unsigned Release app (device arm64)
         env:
           BUILD_DIR: ${{ runner.temp }}/pkpmusic-build
-          DERIVED_DATA: ${{ runner.temp }}/pkpmusic-derived
+          SYM_DIR: ${{ runner.temp }}/pkpmusic-sym
+          OBJ_DIR: ${{ runner.temp }}/pkpmusic-obj
         run: |
           set -euo pipefail
-          rm -rf "$BUILD_DIR" "$DERIVED_DATA"
+          rm -rf "$BUILD_DIR" "$SYM_DIR" "$OBJ_DIR"
 
           xcodebuild \
             -project frontend/PKPMusic.xcodeproj \
@@ -50,7 +51,8 @@ jobs:
             -sdk iphoneos \
             ARCHS=arm64 \
             ONLY_ACTIVE_ARCH=NO \
-            -derivedDataPath "$DERIVED_DATA" \
+            SYMROOT="$SYM_DIR" \
+            OBJROOT="$OBJ_DIR" \
             CONFIGURATION_BUILD_DIR="$BUILD_DIR" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
