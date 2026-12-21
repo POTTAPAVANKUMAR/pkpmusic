@@ -2,11 +2,12 @@ import logging
 import random
 import threading
 import time
+from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from typing import List, Optional
+from typing import Dict, List, Optional, Set, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app import schemas
 from app.api.image_utils import extract_thumbnail_url, upscale_thumbnail
@@ -16,6 +17,14 @@ from app.db import models
 from app.db.database import SessionLocal, get_db
 from app.services.cache import TTLCache
 from app.services.normalize import artist_names, track_to_song
+from app.services.rec_utils import (
+    compute_user_song_profile,
+    diversify_recommendations,
+    is_artist_blocked,
+    is_valid_song_duration,
+    select_diverse_seeds,
+    track_dedupe_key,
+)
 from app.services.youtube import yt
 
 router = APIRouter(tags=["dashboard"])
@@ -23,6 +32,7 @@ logger = logging.getLogger("pkpmusic.dashboard")
 
 CACHE_TTL = 30 * 60          # per-user dashboard freshness
 STALE_TTL = 24 * 3600        # how long a stale dashboard may be served while refreshing
+STALE_COOLDOWN = 60          # min seconds between history-triggered refreshes
 GLOBAL_TTL = 60 * 60         # sections that are the same for everyone
 
 _user_cache = TTLCache(maxsize=1000, ttl=STALE_TTL)   # user_id -> (built_at, sections)
@@ -43,6 +53,16 @@ def clear_dashboard_cache(user_id: int = None):
         _user_cache.clear()
     else:
         _user_cache.delete(user_id)
+
+
+def mark_dashboard_stale(user_id: int):
+    """Keep cached sections for instant load, but mark them for background refresh."""
+    cached = _user_cache.get(user_id)
+    if not cached:
+        return
+    built_at, sections = cached
+    if time.time() - built_at > STALE_COOLDOWN:
+        _user_cache.set(user_id, (0.0, sections))
 
 
 # ---------------------------------------------------------------- global sections
@@ -147,16 +167,112 @@ def _safe(fn, default=None):
 
 # ---------------------------------------------------------------- per-user sections
 
-def _ai_section(db: Session, user_id: int):
+def _ai_section(
+    db: Session,
+    user_id: int,
+    exclude_ids: Set[str] = frozenset(),
+    exclude_keys: Set[Tuple[str, str]] = frozenset(),
+    blocked_artist_keys: Set[str] = frozenset(),
+):
     recs = crud.get_ai_recommendations(db, user_id=user_id)
-    items = [
-        schemas.DashboardItem(
-            id=r.song.id, title=r.song.title or "Unknown", subtitle=r.song.artist or "",
-            image_url=upscale_thumbnail(r.song.cover_art_url) if r.song.cover_art_url else None, type="song",
+    items = []
+    seen_keys: Set[Tuple[str, str]] = set(exclude_keys)
+    for r in recs:
+        song = r.song
+        if not song or song.id in exclude_ids:
+            continue
+        if is_artist_blocked(song.artist, blocked_artist_keys):
+            continue
+        dkey = track_dedupe_key(song.title, song.artist)
+        if dkey[0] and dkey in seen_keys:
+            continue
+        if dkey[0]:
+            seen_keys.add(dkey)
+        items.append(
+            schemas.DashboardItem(
+                id=song.id,
+                title=song.title or "Unknown",
+                subtitle=song.artist or "",
+                image_url=upscale_thumbnail(song.cover_art_url) if song.cover_art_url else None,
+                type="song",
+                reason=r.reason or None,
+            )
         )
-        for r in recs[:12] if r.song
-    ]
+        if len(items) >= 12:
+            break
     return schemas.DashboardSection(title="✨ AI Recommended for You", items=items) if items else None
+
+
+def _friends_listening_section(
+    db: Session,
+    user_id: int,
+    exclude_ids: Set[str] = frozenset(),
+    exclude_keys: Set[Tuple[str, str]] = frozenset(),
+    blocked_artist_keys: Set[str] = frozenset(),
+):
+    friendships = crud.get_friends(db, user_id=user_id)
+    if not friendships:
+        return None
+    friend_names = {f.friend_id: f.friend.username for f in friendships if getattr(f, "friend", None)}
+    friend_ids = list(friend_names.keys())
+    if not friend_ids:
+        return None
+
+    # Prefer friends' favorites, then recent plays.
+    favs = (
+        db.query(models.Favorite)
+        .options(joinedload(models.Favorite.song))
+        .filter(models.Favorite.user_id.in_(friend_ids))
+        .order_by(models.Favorite.id.desc())
+        .limit(30)
+        .all()
+    )
+    plays = (
+        db.query(models.History)
+        .options(joinedload(models.History.song))
+        .filter(models.History.user_id.in_(friend_ids))
+        .order_by(models.History.id.desc())
+        .limit(40)
+        .all()
+    )
+
+    items = []
+    seen_ids: Set[str] = set(exclude_ids)
+    seen_keys: Set[Tuple[str, str]] = set(exclude_keys)
+
+    def _try_add(song, fname: str, verb: str):
+        if not song or song.id in seen_ids:
+            return
+        if is_artist_blocked(song.artist, blocked_artist_keys):
+            return
+        dkey = track_dedupe_key(song.title, song.artist)
+        if dkey[0] and dkey in seen_keys:
+            return
+        seen_ids.add(song.id)
+        if dkey[0]:
+            seen_keys.add(dkey)
+        items.append(
+            schemas.DashboardItem(
+                id=song.id,
+                title=song.title or "Unknown",
+                subtitle=song.artist or "",
+                image_url=upscale_thumbnail(song.cover_art_url) if song.cover_art_url else None,
+                type="song",
+                reason=f"{verb} by {fname}",
+            )
+        )
+
+    for fav in favs:
+        _try_add(fav.song, friend_names.get(fav.user_id, "a friend"), "Liked")
+        if len(items) >= 12:
+            break
+    if len(items) < 12:
+        for h in plays:
+            _try_add(h.song, friend_names.get(h.user_id, "a friend"), "Played")
+            if len(items) >= 12:
+                break
+
+    return schemas.DashboardSection(title="Friends Are Listening To", items=items) if items else None
 
 
 def _bookmarks_section(db: Session, user_id: int):
@@ -171,22 +287,94 @@ def _bookmarks_section(db: Session, user_id: int):
     return schemas.DashboardSection(title="Your Bookmarks", items=items) if items else None
 
 
-def _recommended_section(seed_video_id: str, seed_query: str):
-    songs = []
-    tracks = _safe(lambda: (yt.get_watch_playlist(videoId=seed_video_id, radio=True, limit=25) or {}).get("tracks"), []) or []
-    for t in tracks:
-        s = track_to_song(t)
-        if s and s.id != seed_video_id:
-            songs.append(s)
-        if len(songs) >= 15:
-            break
-    if not songs and seed_query:
-        for t in _safe(lambda: yt.search(seed_query, filter="songs", limit=10), []) or []:
-            s = track_to_song(t)
-            if s and s.id != seed_video_id:
-                songs.append(s)
+def _recommended_section(
+    seed_video_ids: List[str],
+    seed_query: str,
+    exclude_ids: Set[str] = frozenset(),
+    exclude_keys: Set[Tuple[str, str]] = frozenset(),
+    blocked_artist_keys: Set[str] = frozenset(),
+    disliked_ids: Set[str] = frozenset(),
+):
+    seed_set = set(seed_video_ids)
+    candidates: Dict[str, schemas.SongBase] = {}
+    scores: Dict[str, float] = defaultdict(float)
+    seed_hits: Dict[str, Set[str]] = defaultdict(set)
+
+    # Sequential on purpose: this already runs inside _pool (nested submits could deadlock).
+    for sid in seed_video_ids[:3]:
+        tracks = _safe(lambda s=sid: (yt.get_watch_playlist(videoId=s, radio=True, limit=25) or {}).get("tracks"), []) or []
+        for rank, t in enumerate(tracks):
+            song = track_to_song(t)
+            if not song or song.id in seed_set or song.id in disliked_ids or not is_valid_song_duration(song.duration_ms):
+                continue
+            if is_artist_blocked(song.artist, blocked_artist_keys):
+                continue
+            candidates.setdefault(song.id, song)
+            if sid not in seed_hits[song.id]:
+                seed_hits[song.id].add(sid)
+                scores[song.id] += 1.0 / (1.0 + rank / 8.0)
+
+    # Strong consensus boost when a track appears across multiple diverse seed radios.
+    ranked_songs = sorted(
+        candidates.values(),
+        key=lambda s: scores[s.id] + (0.6 * (len(seed_hits[s.id]) - 1)),
+        reverse=True,
+    )
+
+    def _filter_dedupe(song_list, blocked_ids, blocked_keys):
+        out = []
+        seen_ids = set(blocked_ids)
+        seen_keys = set(blocked_keys)
+        for s in song_list:
+            if s.id in seen_ids or is_artist_blocked(s.artist, blocked_artist_keys):
+                continue
+            dkey = track_dedupe_key(s.title, s.artist)
+            if dkey[0] and dkey in seen_keys:
+                continue
+            seen_ids.add(s.id)
+            if dkey[0]:
+                seen_keys.add(dkey)
+            out.append(s)
+        return out
+
+    filtered = _filter_dedupe(ranked_songs, exclude_ids | disliked_ids | seed_set, exclude_keys)
+    # If strict exclusion leaves very few results (e.g. tiny catalog), backfill excluding seeds + dislikes/blocks.
+    if len(filtered) < 6 and ranked_songs:
+        extra = _filter_dedupe(
+            ranked_songs,
+            seed_set | disliked_ids | {s.id for s in filtered},
+            {track_dedupe_key(s.title, s.artist) for s in filtered if track_dedupe_key(s.title, s.artist)[0]},
+        )
+        filtered.extend(extra)
+
+    if not filtered and seed_query:
+        fallback_tracks = _safe(lambda: yt.search(seed_query, filter="songs", limit=15), []) or []
+        fallback_songs = [
+            s for s in (track_to_song(t) for t in fallback_tracks)
+            if s and s.id not in seed_set and s.id not in disliked_ids and is_valid_song_duration(s.duration_ms)
+        ]
+        filtered = _filter_dedupe(fallback_songs, seed_set | disliked_ids, set())
+
+    songs = diversify_recommendations(
+        filtered,
+        artist_fn=lambda s: s.artist,
+        limit=15,
+        max_per_artist=2,
+        allow_overflow=True,
+    )
     items = [
-        schemas.DashboardItem(id=s.id, title=s.title, subtitle=s.artist, image_url=upscale_thumbnail(s.cover_art_url), type="song")
+        schemas.DashboardItem(
+            id=s.id,
+            title=s.title,
+            subtitle=s.artist,
+            image_url=upscale_thumbnail(s.cover_art_url),
+            type="song",
+            reason=(
+                "Matches several of your favorites"
+                if len(seed_hits.get(s.id, ())) >= 2
+                else "Similar to your recent listening"
+            ),
+        )
         for s in songs
     ]
     return schemas.DashboardSection(title="Recommended For You", items=items) if items else None
@@ -208,29 +396,67 @@ def _artist_playlists_section(artist: str):
 
 def get_dashboard_sync(user_id: int, db: Session) -> List[schemas.DashboardSection]:
     # Cheap DB reads first.
-    ai = _safe(lambda: _ai_section(db, user_id))
-    bookmarks = _safe(lambda: _bookmarks_section(db, user_id))
-
-    seed_video_id, seed_query = None, ""
     favs = crud.get_favorites(db, user_id=user_id)
     history = crud.get_history(db, user_id=user_id, limit=200)
-    seed_song = favs[0].song if favs else (history[0].song if history else None)
-    if seed_song:
-        seed_video_id = seed_song.id
-        seed_query = f"{seed_song.artist or ''} {seed_song.title or ''}".strip()
+    playlists = crud.get_user_playlists(db, user_id=user_id, limit=50)
+    playlist_items = [item for pl in playlists for item in (pl.items or [])]
+    bookmarks_rows = crud.get_bookmarks(db, user_id=user_id)
+    feedback_rows = crud.get_recommendation_feedback(db, user_id=user_id)
 
-    seed_artists = []
-    for h in history:
-        if h.song and h.song.artist:
-            first = h.song.artist.split(",")[0].strip()
-            if first and first not in seed_artists:
-                seed_artists.append(first)
-            if len(seed_artists) >= 5:
-                break
+    profile = compute_user_song_profile(
+        favorites=favs,
+        playlist_songs=playlist_items,
+        history=history,
+        bookmarks=bookmarks_rows,
+        feedback=feedback_rows,
+        seed_limit=6,
+        seed_max_per_artist=1,
+        top_artist_limit=3,
+    )
+
+    ai = _safe(
+        lambda: _ai_section(
+            db, user_id, profile.excluded_ids, profile.excluded_keys, profile.blocked_artist_keys
+        )
+    )
+    friends = _safe(
+        lambda: _friends_listening_section(
+            db, user_id, profile.excluded_ids, profile.excluded_keys, profile.blocked_artist_keys
+        )
+    )
+    bookmarks = _safe(lambda: _bookmarks_section(db, user_id))
+
+    seed_video_ids = select_diverse_seeds(
+        [
+            (sid, profile.song_weights.get(sid, 0.0), getattr(profile.songs_by_id.get(sid), "artist", "") or "")
+            for sid in profile.top_seed_ids
+        ],
+        limit=3,
+        max_per_artist=1,
+    )
+    seed_song = profile.songs_by_id.get(seed_video_ids[0]) if seed_video_ids else None
+    seed_query = f"{seed_song.artist or ''} similar songs".strip() if seed_song and seed_song.artist else (
+        f"{seed_song.title or ''}".strip() if seed_song else ""
+    )
+
+    seed_artists = profile.top_artists[:3]
 
     # Network-bound sections run concurrently (previously ~15 sequential YouTube calls).
     futures = {
-        "recommended": _pool.submit(_safe, lambda: _recommended_section(seed_video_id, seed_query)) if seed_video_id else None,
+        "recommended": (
+            _pool.submit(
+                _safe,
+                lambda: _recommended_section(
+                    seed_video_ids,
+                    seed_query,
+                    profile.excluded_ids,
+                    profile.excluded_keys,
+                    profile.blocked_artist_keys,
+                    profile.disliked_ids,
+                ),
+            )
+            if seed_video_ids else None
+        ),
         "trending": _pool.submit(_safe, lambda: _global("trending", _trending_section)),
         "moods": _pool.submit(_safe, lambda: _global("moods", _moods_section)),
         "artists": _pool.submit(_safe, lambda: _global("top_artists", _top_artists_section)),
@@ -242,7 +468,7 @@ def get_dashboard_sync(user_id: int, db: Session) -> List[schemas.DashboardSecti
         f = futures.get(name)
         return f.result() if f else None
 
-    sections = [ai, bookmarks, result("recommended"), result("trending"), result("moods")]
+    sections = [ai, friends, bookmarks, result("recommended"), result("trending"), result("moods")]
     if seed_artists:
         sections.extend(f.result() for f in artist_futures)
     else:
@@ -321,3 +547,48 @@ def add_bookmark(bookmark: schemas.BookmarkCreate, current_user: models.User = D
 @router.get("/bookmarks/", response_model=List[schemas.BookmarkResponse])
 def get_bookmarks(current_user: models.User = Depends(auth.get_current_user), db: Session = Depends(get_db)):
     return crud.get_bookmarks(db, current_user.id)
+
+
+@router.post("/recommendations/feedback", response_model=schemas.RecommendationFeedbackResponse)
+def add_recommendation_feedback(
+    feedback: schemas.RecommendationFeedbackCreate,
+    current_user: models.User = Depends(auth.get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Record dislike, not_interested, skip, or block_artist feedback."""
+    if feedback.feedback_type == "block_artist":
+        if not feedback.artist_name or not feedback.artist_name.strip():
+            raise HTTPException(status_code=422, detail="artist_name is required when blocking an artist")
+    else:
+        if not feedback.song_id:
+            raise HTTPException(status_code=422, detail="song_id is required for song feedback")
+        if not crud.ensure_song(db, feedback.song_id, feedback.song):
+            raise HTTPException(status_code=404, detail="Song not found and could not be fetched from YouTube")
+    row = crud.add_recommendation_feedback(db, feedback, current_user.id)
+    if feedback.feedback_type in ("dislike", "not_interested", "block_artist"):
+        clear_dashboard_cache(current_user.id)
+    else:
+        mark_dashboard_stale(current_user.id)
+    return row
+
+
+@router.get("/recommendations/feedback", response_model=List[schemas.RecommendationFeedbackResponse])
+def get_recommendation_feedback(
+    current_user: models.User = Depends(auth.get_current_user),
+    db: Session = Depends(get_db),
+):
+    """List the current user's recommendation feedback entries."""
+    return crud.get_recommendation_feedback(db, current_user.id)
+
+
+@router.delete("/recommendations/feedback/{feedback_id}")
+def delete_recommendation_feedback(
+    feedback_id: int,
+    current_user: models.User = Depends(auth.get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Undo a previous dislike, skip, not_interested, or block_artist entry."""
+    if not crud.delete_recommendation_feedback(db, feedback_id, current_user.id):
+        raise HTTPException(status_code=404, detail="Feedback entry not found")
+    clear_dashboard_cache(current_user.id)
+    return {"deleted": True}

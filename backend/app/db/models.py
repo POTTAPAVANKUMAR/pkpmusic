@@ -80,6 +80,9 @@ class History(Base):
     user_id = Column(Integer, ForeignKey("users.id"))
     song_id = Column(String, ForeignKey("songs.id"))
     played_at = Column(String) # Simple ISO string for now
+    duration_listened_ms = Column(Integer, nullable=True)
+    completed = Column(Boolean, nullable=True)
+    source = Column(String, nullable=True) # e.g. 'search', 'recommendation', 'ai_recommendation', 'playlist', 'radio'
 
     song = relationship("Song", back_populates="history_items")
 
@@ -143,3 +146,16 @@ class MLJobRun(Base):
     users_processed = Column(Integer, default=0)
     recommendations_generated = Column(Integer, default=0)
     error_message = Column(String, nullable=True)
+
+
+class RecommendationFeedback(Base):
+    __tablename__ = "recommendation_feedback"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), index=True)
+    song_id = Column(String, ForeignKey("songs.id"), nullable=True)
+    artist_name = Column(String, nullable=True)
+    feedback_type = Column(String, index=True) # 'dislike', 'skip', 'not_interested', 'block_artist'
+    created_at = Column(Float) # Epoch timestamp
+
+    song = relationship("Song")

@@ -26,6 +26,11 @@ _COLUMNS = {
         "energy": "FLOAT",
         "danceability": "FLOAT",
     },
+    "history": {
+        "duration_listened_ms": "INTEGER",
+        "completed": "BOOLEAN",
+        "source": "VARCHAR",
+    },
 }
 
 _INDEXES = [
@@ -38,6 +43,7 @@ _INDEXES = [
     ("ix_friendships_friend_status", "friendships", "friend_id, status"),
     ("ix_messages_pair_ts", "messages", "sender_id, receiver_id, timestamp"),
     ("ix_ai_recs_user", "ai_recommendations", "user_id"),
+    ("ix_rec_feedback_user", "recommendation_feedback", "user_id, feedback_type"),
 ]
 
 

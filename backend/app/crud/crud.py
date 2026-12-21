@@ -222,7 +222,14 @@ def remove_song_from_playlist(db: Session, playlist_id: int, song_id: str, user_
 
 def add_to_history(db: Session, history: schemas.HistoryCreate, user_id: int):
     played_at = history.played_at or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-    db_history = models.History(song_id=history.song_id, played_at=played_at, user_id=user_id)
+    db_history = models.History(
+        song_id=history.song_id,
+        played_at=played_at,
+        user_id=user_id,
+        duration_listened_ms=history.duration_listened_ms,
+        completed=history.completed,
+        source=history.source,
+    )
     db.add(db_history)
     db.commit()
     db.refresh(db_history)
@@ -471,3 +478,66 @@ def update_ml_job_run(db: Session, run_id: int, status: str, users_processed: in
 
 def get_ml_job_runs(db: Session, limit: int = 20):
     return db.query(models.MLJobRun).order_by(models.MLJobRun.started_at.desc()).limit(limit).all()
+
+
+# ---------------------------------------------------------------- Recommendation Feedback
+
+def add_recommendation_feedback(
+    db: Session,
+    feedback: schemas.RecommendationFeedbackCreate,
+    user_id: int,
+):
+    """Record dislike/not_interested/block_artist (deduplicated) or skip events."""
+    artist_clean = feedback.artist_name.strip() if feedback.artist_name else None
+    if feedback.feedback_type in ("dislike", "not_interested", "block_artist"):
+        q = db.query(models.RecommendationFeedback).filter(
+            models.RecommendationFeedback.user_id == user_id,
+            models.RecommendationFeedback.feedback_type == feedback.feedback_type,
+        )
+        if feedback.feedback_type == "block_artist":
+            q = q.filter(func.lower(models.RecommendationFeedback.artist_name) == (artist_clean or "").lower())
+        else:
+            q = q.filter(models.RecommendationFeedback.song_id == feedback.song_id)
+        existing = q.first()
+        if existing:
+            existing.created_at = time.time()
+            db.commit()
+            db.refresh(existing)
+            return existing
+
+    row = models.RecommendationFeedback(
+        user_id=user_id,
+        song_id=feedback.song_id,
+        artist_name=artist_clean,
+        feedback_type=feedback.feedback_type,
+        created_at=time.time(),
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+def get_recommendation_feedback(db: Session, user_id: int):
+    return (
+        db.query(models.RecommendationFeedback)
+        .filter(models.RecommendationFeedback.user_id == user_id)
+        .order_by(models.RecommendationFeedback.created_at.desc())
+        .all()
+    )
+
+
+def delete_recommendation_feedback(db: Session, feedback_id: int, user_id: int) -> bool:
+    row = (
+        db.query(models.RecommendationFeedback)
+        .filter(
+            models.RecommendationFeedback.id == feedback_id,
+            models.RecommendationFeedback.user_id == user_id,
+        )
+        .first()
+    )
+    if not row:
+        return False
+    db.delete(row)
+    db.commit()
+    return True

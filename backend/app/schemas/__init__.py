@@ -85,10 +85,16 @@ class Playlist(PlaylistBase):
 class HistoryBase(BaseModel):
     song_id: str
     played_at: str
+    duration_listened_ms: Optional[int] = None
+    completed: Optional[bool] = None
+    source: Optional[str] = None
 
 class HistoryCreate(BaseModel):
     song_id: str = Field(min_length=1, max_length=64)
     played_at: Optional[str] = None
+    duration_listened_ms: Optional[int] = Field(default=None, ge=0, le=86_400_000)
+    completed: Optional[bool] = None
+    source: Optional[str] = Field(default=None, max_length=64)
     song: Optional[SongBase] = None
 
 class History(HistoryBase):
@@ -153,6 +159,7 @@ class DashboardItem(BaseModel):
     subtitle: Optional[str] = None
     image_url: Optional[str] = None
     type: str # "song", "playlist", "mood"
+    reason: Optional[str] = None
 
 class DashboardSection(BaseModel):
     title: str
@@ -249,6 +256,36 @@ class MessageResponse(MessageBase):
     id: int
     sender_id: int
     timestamp: float
+
+    class Config:
+        from_attributes = True
+
+
+# --- Recommendation Feedback Schemas ---
+
+FEEDBACK_TYPES = ("dislike", "skip", "not_interested", "block_artist")
+
+class RecommendationFeedbackCreate(BaseModel):
+    feedback_type: str = Field(min_length=1, max_length=32)
+    song_id: Optional[str] = Field(default=None, min_length=1, max_length=64)
+    artist_name: Optional[str] = Field(default=None, min_length=1, max_length=200)
+    song: Optional[SongBase] = None
+
+    @field_validator("feedback_type")
+    @classmethod
+    def validate_feedback_type(cls, v: str) -> str:
+        v = v.strip().lower()
+        if v not in FEEDBACK_TYPES:
+            raise ValueError(f"feedback_type must be one of: {', '.join(FEEDBACK_TYPES)}")
+        return v
+
+class RecommendationFeedbackResponse(BaseModel):
+    id: int
+    user_id: int
+    song_id: Optional[str] = None
+    artist_name: Optional[str] = None
+    feedback_type: str
+    created_at: float
 
     class Config:
         from_attributes = True

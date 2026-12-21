@@ -362,7 +362,10 @@ def get_song_album(video_id: str, db: Session = Depends(get_db)):
 def add_to_history(history: schemas.HistoryCreate, current_user: models.User = Depends(auth.get_current_user), db: Session = Depends(get_db)):
     if not crud.ensure_song(db, history.song_id, history.song):
         raise HTTPException(status_code=404, detail="Song not found and could not be fetched from YouTube")
-    return crud.add_to_history(db, history, current_user.id)
+    row = crud.add_to_history(db, history, current_user.id)
+    from app.api.routers.dashboard import mark_dashboard_stale
+    mark_dashboard_stale(current_user.id)
+    return row
 
 
 @router.get("/history/", response_model=List[schemas.History])
